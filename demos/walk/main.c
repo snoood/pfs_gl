@@ -9,13 +9,16 @@
  * y-sorted sprite layer, tiled background layer, translucent effect layer
  * (drifting cloud shadows), UI layer, lighting (ambient + point lights),
  * camera follow/clamp/zoom, collisions, flash + shake, debug text,
- * keyboard + gamepad input, streamed OGG music with volume and position.
+ * keyboard + gamepad input, streamed OGG music with volume and position,
+ * sound effects (WAV + OGG) and a sound trigger flag driving an effect.
  *
  * Controls: arrows/WASD/d-pad move, X/K/B-button run, Q/E zoom,
- *           N or Start cycles day/dusk/night, Space shake, F flash,
+ *           N or Start cycles day/dusk/night, Space boom (its sound
+ *           trigger flag shakes the screen), F flash,
  *           M music on/off, [ ] music volume, R reset gems,
  *           C swinging 3D view (camera look_at), P perspective on/off,
- *           F11 or Alt+Enter full screen, F1 toggle help, Esc quit.
+ *           B fade to black and back, F11 or Alt+Enter full screen,
+ *           F1 toggle help, Esc quit.
  * Options:  --auto (character wanders by itself), --tod 0|1|2 (day, dusk,
  *           night), --zoom Z (start zoom), --pack FILE, --no-music,
  *           --tilt (start in the swinging 3D view), --persp (start in
@@ -50,6 +53,7 @@ typedef struct {
     const pfs_frame *hero[3];      /* walk cycles: down, up, side (4 frames each) */
     const pfs_frame *gem_frames, *tree, *rock;
     pfs_music *theme;
+    pfs_sound *chime, *boom;
     /* scene */
     pfs_layer *ground, *objects, *clouds, *ui;
     pfs_sprite *player, *ui_gems[NUM_GEMS];
@@ -64,6 +68,7 @@ typedef struct {
     int show_help;
     float target_zoom;
     int tilt;          /* C: swinging 3D view of the hero (look_at demo) */
+    float fade_target; /* B: fade to black and back (1 = shown, 0 = black) */
     float tilt_time;
 } demo;
 
@@ -137,6 +142,10 @@ static int load_assets(demo *d)
     d->tree = pfs_pack_frames(d->pack, "tree", &n);
     d->rock = pfs_pack_frames(d->pack, "rock", &n);
     d->theme = pfs_pack_music(d->pack, "theme");
+    d->chime = pfs_pack_sound_at(d->pack, 0);    /* sounds by number ...  */
+    d->boom = pfs_pack_sound(d->pack, "boom");   /* ... or by name        */
+    /* Trigger flag: the boom's attack goes over 0.7 -> shake + flash. */
+    pfs_sound_set_trigger(d->boom, 0.7f);
     if (!d->hero[0] || !d->hero[1] || !d->hero[2] || !d->gem_frames || !d->tree || !d->rock)
         return -1;
     return 0;
@@ -203,6 +212,7 @@ static int demo_init(void *user)
     cam->x = cx; cam->y = cy;
     cam->bounds_x = 0; cam->bounds_y = 0; cam->bounds_w = WORLD_W; cam->bounds_h = WORLD_H;
     d->target_zoom = d->start_zoom >= 1.0f ? d->start_zoom : 1.0f;
+    d->fade_target = 1.0f;
     cam->zoom = d->target_zoom;
 
     d->time_of_day = d->start_tod;
@@ -232,7 +242,13 @@ static void demo_update(void *user, float dt)
         d->time_of_day = (d->time_of_day + 1) % 3;
         apply_time_of_day(d);
     }
-    if (pfs_key_pressed(PFS_KEY_SPACE)) pfs_fx_shake(4, 0.4f);
+    /* Space plays the boom; the screen shake comes from its trigger flag,
+     * i.e. when the sample actually gets loud, not when the key is hit. */
+    if (pfs_key_pressed(PFS_KEY_SPACE)) pfs_sound_play(d->boom, 0);
+    if (pfs_sound_triggered(d->boom)) {
+        pfs_fx_shake(4, 0.4f);
+        pfs_fx_flash(0xffd0a0, 0.35f, 0.15f);
+    }
     if (pfs_key_pressed(PFS_KEY_F)) pfs_fx_flash(0xffffff, 0.8f, 0.3f);
     if (pfs_key_pressed(PFS_KEY_R)) reset_gems(d);
     if (pfs_key_pressed(PFS_KEY_E) || pfs_key_pressed(PFS_KEY_EQUALS)) d->target_zoom *= 1.5f;
@@ -255,6 +271,13 @@ static void demo_update(void *user, float dt)
     if (pfs_key_pressed(PFS_KEY_P) || (d->start_persp && pfs_frame_count() < 2 &&
                                        pfs_camera_get()->projection != PFS_PERSPECTIVE))
         pfs_camera_toggle_projection();
+    /* --- B: full-screen fade (scene and UI brightness together, 0.6 s) */
+    if (pfs_key_pressed(PFS_KEY_B)) d->fade_target = d->fade_target > 0.5f ? 0.0f : 1.0f;
+    {
+        float b = pfs_scene_brightness(), step = dt / 0.6f;
+        b = b < d->fade_target ? fminf(b + step, d->fade_target) : fmaxf(b - step, d->fade_target);
+        pfs_set_brightness(b);
+    }
     if (pfs_key_pressed(PFS_KEY_M)) {
         if (pfs_music_playing()) pfs_music_stop();
         else pfs_music_play(d->theme, 1);
@@ -305,6 +328,7 @@ static void demo_update(void *user, float dt)
             d->ui_gems[d->gems_taken]->alpha = 1.0f;
             d->ui_gems[d->gems_taken]->tint = 0xffffff;
             d->gems_taken++;
+            pfs_sound_play(d->chime, 0);
             if (d->gems_taken == NUM_GEMS) {
                 pfs_fx_flash(0xffe080, 0.9f, 0.8f);
                 pfs_fx_shake(5, 0.6f);
@@ -362,8 +386,8 @@ static void demo_update(void *user, float dt)
         int ww, wh;
         pfs_window_size(&ww, &wh);
         pfs_debug_text(8, wh - 8 - 16 * 3, 0xd0d0d0, 0,
-                       "move: arrows/WASD  run: X  zoom: Q/E  light: N  shake: Space  flash: F\n"
-                       "music: M  volume: [ ]  3D view: C  perspective: P  reset: R\n"
+                       "move: arrows/WASD  run: X  zoom: Q/E  light: N  boom: Space  flash: F\n"
+                       "music: M  volume: [ ]  3D view: C  perspective: P  fade: B  reset: R\n"
                        "full screen: F11 or Alt+Enter  help: F1  quit: Esc");
     }
 }

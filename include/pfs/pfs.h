@@ -353,6 +353,20 @@ void       pfs_light_free(pfs_light *l);
 /* Screen effects                                                      */
 /* ------------------------------------------------------------------ */
 
+/* Brightness: every colour drawn is multiplied by it. 1 = normal (the
+ * default), 0 = black, values above 1 brighten (bright colours clip to
+ * white). Negative values count as 0. There are two levels:
+ *   scene - background, sprite and effect layers and the clear colour
+ *   ui    - UI layers
+ * Set both together for a full-screen fade, e.g. each frame of a fade
+ * to black: pfs_set_brightness(1 - t / duration). Flash, shake and
+ * debug text are not affected. */
+void  pfs_set_scene_brightness(float level);
+void  pfs_set_ui_brightness(float level);
+void  pfs_set_brightness(float level);       /* both at once */
+float pfs_scene_brightness(void);
+float pfs_ui_brightness(void);
+
 void pfs_fx_flash(uint32_t color, float strength, float seconds);
 void pfs_fx_shake(float pixels, float seconds);
 
@@ -411,6 +425,56 @@ int      pfs_music_sample_rate(const pfs_music *m); /* Hz (NULL = current) */
 float  pfs_music_level(void);
 
 /* ------------------------------------------------------------------ */
+/* Sound effects                                                       */
+/* ------------------------------------------------------------------ */
+
+/* A sound is a short sample (WAV or OGG), decoded into memory when it's
+ * loaded. Playing it starts a new instance, so the same sound can
+ * overlap itself (up to PFS_SOUND_VOICES instances of all sounds at once;
+ * past that the oldest one-shot is cut off to make room). Volume, stop,
+ * trigger level and the trigger flag belong to the sound and apply to all
+ * its playing instances. Sounds play at normal speed, mixed with the
+ * music. If no audio device is available the calls still work but are
+ * silent (and flags never trigger). */
+typedef struct pfs_sound pfs_sound;
+
+#define PFS_SOUND_VOICES 32
+
+pfs_sound *pfs_sound_load(const char *path);                   /* .wav/.ogg */
+pfs_sound *pfs_sound_load_memory(const void *data, size_t size); /* copies   */
+void       pfs_sound_free(pfs_sound *s);                       /* stops it  */
+
+/* Start an instance. loop = 1 repeats the whole sample until stopped.
+ * Returns 0, or -1 if s is NULL. */
+int    pfs_sound_play(pfs_sound *s, int loop);
+void   pfs_sound_stop(pfs_sound *s);        /* stop every instance of s */
+void   pfs_sound_stop_all(void);            /* stop every sound         */
+int    pfs_sound_playing(const pfs_sound *s); /* instances playing now  */
+
+void   pfs_sound_set_volume(pfs_sound *s, float volume); /* 0..1 (default 1),
+                                                   applies immediately   */
+float  pfs_sound_volume(const pfs_sound *s);
+
+/* Trigger flag. Set a trigger level between 0 and 1 (0 or lower =
+ * disabled, the default). Each frame, if any sample value of s played
+ * since the previous frame, multiplied by s's volume, reaches the level
+ * (|value| x volume >= level, values scaled so full scale = 1, e.g. a
+ * 16-bit value / 32768), pfs_sound_triggered(s) returns 1 for that frame.
+ * It is cleared again at the start of the next frame. Measured on the
+ * sample's own data (before resampling and before mixing with anything
+ * else). Note that audio is mixed slightly ahead of being heard (about
+ * one or two frames). */
+void   pfs_sound_set_trigger(pfs_sound *s, float level);
+float  pfs_sound_trigger(const pfs_sound *s);
+int    pfs_sound_triggered(const pfs_sound *s);  /* 1 = flag set this frame */
+float  pfs_sound_level(const pfs_sound *s);      /* that frame's peak
+                                                    (x volume), 0..1      */
+
+double pfs_sound_length(const pfs_sound *s);     /* seconds              */
+int    pfs_sound_sample_rate(const pfs_sound *s);/* the file's own rate  */
+int    pfs_sound_channels(const pfs_sound *s);   /* 1 mono, 2 stereo     */
+
+/* ------------------------------------------------------------------ */
 /* Asset packs                                                         */
 /* ------------------------------------------------------------------ */
 
@@ -425,8 +489,12 @@ void             pfs_pack_free(pfs_pack *p);
 pfs_image       *pfs_pack_image(pfs_pack *p, const char *name);
 const pfs_frame *pfs_pack_frames(pfs_pack *p, const char *name, int *count);
 pfs_music       *pfs_pack_music(pfs_pack *p, const char *name);
-/* Raw bytes of a "sound" or "data" entry (sound playback comes later). */
-const void      *pfs_pack_sound(pfs_pack *p, const char *name, size_t *size);
+pfs_sound       *pfs_pack_sound(pfs_pack *p, const char *name);
+/* Sounds by number, in the order the manifest lists them (0 first), for
+ * games that prefer numbered sound banks to names. NULL if out of range. */
+int              pfs_pack_sound_count(pfs_pack *p);
+pfs_sound       *pfs_pack_sound_at(pfs_pack *p, int index);
+/* Raw bytes of a "data" entry. */
 const void      *pfs_pack_data(pfs_pack *p, const char *name, size_t *size);
 
 #ifdef __cplusplus

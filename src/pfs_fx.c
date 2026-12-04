@@ -1,5 +1,6 @@
-/* pfs_fx.c - whole-screen effects (flash, shake). Applied in the present
- * pass, after the scene and UI have been composed. */
+/* pfs_fx.c - whole-screen effects. Flash and shake are applied in the
+ * present pass, after the scene and UI have been composed; brightness is
+ * applied per pass in the shader (scene passes vs the UI pass). */
 #include <stdlib.h>
 #include "pfs_internal.h"
 
@@ -17,6 +18,12 @@ void pfs_fx_shake(float pixels, float seconds)
     G.shake_dur = seconds > 0 ? seconds : 0.001f;
     G.shake_time = G.shake_dur;
 }
+
+void  pfs_set_scene_brightness(float level) { G.bright_scene = level > 0 ? level : 0; }
+void  pfs_set_ui_brightness(float level)    { G.bright_ui = level > 0 ? level : 0; }
+void  pfs_set_brightness(float level)       { pfs_set_scene_brightness(level); pfs_set_ui_brightness(level); }
+float pfs_scene_brightness(void)            { return G.bright_scene; }
+float pfs_ui_brightness(void)               { return G.bright_ui; }
 
 void fx_tick(float dt)
 {

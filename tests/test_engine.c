@@ -24,6 +24,25 @@ static unsigned char wav[44 + 22050 / 4 * 2];
 
 static void put32(unsigned char *p, unsigned v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
 
+/* Sound-effect test samples: 0.1 s, 22050 Hz, mono 16-bit, a quiet
+ * square wave (+-1000) with one spike of the given value at frame 1000. */
+#define SFX_FRAMES 2205
+static unsigned char sfx_wav[5][44 + SFX_FRAMES * 2];
+static pfs_sound *sfx[5];
+
+static void make_spike_wav(unsigned char *w, int spike)
+{
+    const unsigned rate = 22050, bytes = SFX_FRAMES * 2;
+    memcpy(w, "RIFF", 4); put32(w + 4, 36 + bytes); memcpy(w + 8, "WAVEfmt ", 8);
+    put32(w + 16, 16); w[20] = 1; w[21] = 0; w[22] = 1; w[23] = 0;
+    put32(w + 24, rate); put32(w + 28, rate * 2); w[32] = 2; w[33] = 0; w[34] = 16; w[35] = 0;
+    memcpy(w + 36, "data", 4); put32(w + 40, bytes);
+    for (int i = 0; i < SFX_FRAMES; i++) {
+        int v = i == 1000 ? spike : ((i / 20) & 1 ? 1000 : -1000);
+        w[44 + i * 2] = v & 0xFF; w[45 + i * 2] = (v >> 8) & 0xFF;
+    }
+}
+
 static void make_wav(void)
 {
     const unsigned rate = 22050, frames = rate / 4, bytes = frames * 2;
@@ -57,6 +76,14 @@ static int init(void *u)
         CHECK(m && pfs_music_sample_rate(m) == 44100, "theme music is 44100 Hz");
         CHECK(m && fabs(pfs_music_length(m) - 756000 / 44100.0) < 0.01, "theme is 17.14 s (%.3f)",
               m ? pfs_music_length(m) : 0);
+        pfs_sound *chime = pfs_pack_sound(p, "chime"), *boom = pfs_pack_sound(p, "boom");
+        CHECK(chime && pfs_sound_sample_rate(chime) == 22050 && pfs_sound_channels(chime) == 1,
+              "chime sound (WAV) decoded from the pack");
+        CHECK(boom && pfs_sound_sample_rate(boom) == 44100 && fabs(pfs_sound_length(boom) - 1.1) < 0.01,
+              "boom sound (OGG) decoded from the pack (%.3f s)", boom ? pfs_sound_length(boom) : 0);
+        CHECK(pfs_pack_sound_count(p) == 2 && pfs_pack_sound_at(p, 0) == chime && pfs_pack_sound_at(p, 1) == boom,
+              "sounds are numbered in manifest order");
+        CHECK(pfs_pack_sound_at(p, 2) == NULL && pfs_pack_sound_at(p, -1) == NULL, "sound number out of range is NULL");
         CHECK(pfs_pack_image(p, "nope") == NULL, "missing name returns NULL");
         pfs_pack_free(p);
     }
@@ -110,6 +137,30 @@ static int init(void *u)
         CHECK(pfs_camera_toggle_projection() == PFS_ORTHOGRAPHIC, "toggle switches back to orthographic");
     }
 
+    /* ---- brightness */
+    CHECK(pfs_scene_brightness() == 1.0f && pfs_ui_brightness() == 1.0f, "brightness defaults to 1");
+    pfs_set_brightness(0.25f);
+    CHECK(pfs_scene_brightness() == 0.25f && pfs_ui_brightness() == 0.25f, "set_brightness sets both");
+    pfs_set_scene_brightness(-1);
+    pfs_set_ui_brightness(1.5f);
+    CHECK(pfs_scene_brightness() == 0.0f && pfs_ui_brightness() == 1.5f, "scene/UI set separately; negative = 0");
+    pfs_set_brightness(1);
+
+    /* ---- sound effects from the pack are checked in update(); here the
+     * in-memory test samples. Trigger example from the spec: level 0.8 at
+     * volume 0.9 needs |value| >= 0.8 / 0.9 * 32768 = 29127.1 */
+    static const int spikes[5] = { 29128, 29126, -29128, 32767, 30000 };
+    for (int i = 0; i < 5; i++) {
+        make_spike_wav(sfx_wav[i], spikes[i]);
+        sfx[i] = pfs_sound_load_memory(sfx_wav[i], sizeof sfx_wav[i]);
+    }
+    CHECK(sfx[0] && sfx[4], "in-memory WAV sounds load");
+    CHECK(sfx[0] && fabs(pfs_sound_length(sfx[0]) - 0.1) < 1e-6, "sound length 0.1 s");
+    CHECK(sfx[0] && pfs_sound_sample_rate(sfx[0]) == 22050 && pfs_sound_channels(sfx[0]) == 1 &&
+          fabs(pfs_sound_length(sfx[0]) - 0.1) < 1e-6, "sound rate, channels and length");
+    CHECK(sfx[0] && pfs_sound_volume(sfx[0]) == 1.0f && pfs_sound_trigger(sfx[0]) == 0.0f,
+          "sound defaults: volume 1, trigger disabled");
+
     /* ---- music */
     make_wav();
     tone = pfs_music_load_memory(wav, sizeof wav, 1);
@@ -128,6 +179,9 @@ static void update(void *u, float dt)
     static int stage = 0;
     static double max_pos = 0;
     static float max_level = 0;
+    static double t0;
+    static int flagged[5];
+    static float top[5];
 
     if (stage == 0) {                       /* looping for ~0.8 s */
         double pos = pfs_music_position();
@@ -156,7 +210,59 @@ static void update(void *u, float dt)
             pfs_music_play(tone, 1);        /* free while playing must be safe */
             pfs_music_free(tone);
             CHECK(!pfs_music_playing(), "freeing the current track stops it");
+
+            for (int i = 0; i < 4; i++) {   /* the threshold example */
+                pfs_sound_set_volume(sfx[i], 0.9f);
+                pfs_sound_set_trigger(sfx[i], i == 3 ? 0.0f : 0.8f);   /* 3: disabled */
+                pfs_sound_play(sfx[i], 0);
+            }
+            pfs_sound_play(sfx[0], 0);      /* overlapping instance */
+            CHECK(pfs_sound_playing(sfx[0]) == 2, "a sound can overlap itself (%d instances)", pfs_sound_playing(sfx[0]));
             stage = 2;
+            t0 = t;
+        }
+    } else if (stage == 2) {                /* watch the flags for 0.4 s */
+        for (int i = 0; i < 4; i++) {
+            if (pfs_sound_triggered(sfx[i])) flagged[i]++;
+            if (pfs_sound_level(sfx[i]) > top[i]) top[i] = pfs_sound_level(sfx[i]);
+        }
+        if (t - t0 > 0.4) {
+            CHECK(flagged[0] >= 1 && flagged[0] <= 2, "29128 x 0.9 reaches 0.8: flagged (%d frames)", flagged[0]);
+            CHECK(flagged[1] == 0, "29126 x 0.9 stays under 0.8: not flagged");
+            CHECK(flagged[2] >= 1, "negative peak -29128 x 0.9 is flagged too");
+            CHECK(flagged[3] == 0, "trigger 0 = disabled, even at full scale");
+            CHECK(fabsf(top[0] - 29128 / 32768.0f * 0.9f) < 1e-4f, "level = peak x volume (%.5f)", top[0]);
+            CHECK(fabsf(top[3] - 32767 / 32768.0f * 0.9f) < 1e-4f, "level is reported with the trigger disabled (%.5f)", top[3]);
+            CHECK(!pfs_sound_playing(sfx[0]) && !pfs_sound_triggered(sfx[0]), "one-shots end; flag clears afterwards");
+
+            pfs_sound_set_trigger(sfx[4], 0.5f);
+            pfs_sound_play(sfx[4], 1);      /* loop: spike once per 0.1 s */
+            stage = 3;
+            t0 = t;
+        }
+    } else if (stage == 3) {
+        if (pfs_sound_triggered(sfx[4])) flagged[4]++;
+        if (t - t0 > 0.55) {
+            CHECK(pfs_sound_playing(sfx[4]) == 1, "looping sound keeps playing");
+            CHECK(flagged[4] >= 4 && flagged[4] <= 6, "looping sound flags once per loop (%d in 0.55 s)", flagged[4]);
+            pfs_sound_set_volume(sfx[4], 0.25f);   /* 30000/32768 x 0.25 < 0.5 */
+            stage = 4;
+            t0 = t;
+            flagged[4] = 0;
+        }
+    } else if (stage == 4) {
+        if (t - t0 > 0.1 && pfs_sound_triggered(sfx[4])) flagged[4]++;
+        if (t - t0 > 0.45) {
+            CHECK(flagged[4] == 0, "turning the volume down stops it reaching the trigger");
+            pfs_sound_stop(sfx[4]);
+            CHECK(pfs_sound_playing(sfx[4]) == 0, "stop() stops every instance");
+            pfs_sound_play(sfx[0], 1);
+            pfs_sound_play(sfx[1], 1);
+            pfs_sound_stop_all();
+            CHECK(!pfs_sound_playing(sfx[0]) && !pfs_sound_playing(sfx[1]), "stop_all()");
+            pfs_sound_play(sfx[2], 1);
+            pfs_sound_free(sfx[2]);         /* free while playing must be safe */
+            CHECK(pfs_sound_play(NULL, 0) == -1, "play(NULL) fails cleanly");
             pfs_quit();
         }
     }

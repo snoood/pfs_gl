@@ -54,7 +54,7 @@ within their type: an image and a frame set may share a name.
 | `frame <set> <image> <x> <y> <w> <h> <hot_x> <hot_y>` | Append one frame to frame set `<set>`: a rectangle on `<image>` plus its hotspot. |
 | `grid <set> <image> <cw> <ch> <hot_x> <hot_y> <col,row>...` | Append frames cut from a grid of `cw`×`ch` cells, in the order listed. Each frame gets the same hotspot. |
 | `music <name> <file>` | OGG Vorbis (recommended) or WAV music track. |
-| `sound <name> <file>` | WAV or OGG sound effect (stored now; playback comes with sound banks). |
+| `sound <name> <file>` | WAV or OGG sound effect, decoded when the pack loads. Sounds are also numbered 0, 1, 2… in the order they're listed (`pfs_pack_sound_at`). |
 | `data <name> <file>` | Any file, stored verbatim (`pfs_pack_data()`). |
 
 `frame` and `grid` both *append*, so a set can be built over several
@@ -90,7 +90,10 @@ different heights stay planted.
   affects memory. Any sample rate works (it's converted at playback);
   44.1 or 48 kHz is typical. For seamless loops, make the file an exact
   whole number of bars with no padding at the end.
-* **Sounds:** short WAVs (PCM 8/16/32-bit or float) or OGG.
+* **Sounds:** short WAVs (PCM 8/16/32-bit or float) or OGG. They're held
+  decoded in memory (48 kHz stereo float, about 384 KB per second), so
+  keep them short. The trigger flag measures the file's own sample values,
+  so normalise sounds you'll use for triggers to a known peak.
 * The packer rejects compressed WAV variants (ADPCM etc.); convert them
   to PCM or OGG.
 
@@ -109,6 +112,9 @@ that produced them:
   Needs Pillow.
 * `make_music.py` synthesises `theme.ogg`, an original 17-second
   chiptune loop. It needs `oggenc`.
+* `make_sounds.py` synthesises `chime.wav` (gem pickup) and `boom.ogg`
+  (explosion, peak 0.95, used for the trigger-flag demo). It needs
+  `oggenc`.
 * `walk.manifest` lists them all.
 
 You only need the scripts to change the art or music. Normal builds just
@@ -134,7 +140,7 @@ Data       one blob per entry, each starting on a 16-byte boundary
 | IMAGE | 1 | The original PNG/BMP/TGA bytes. Flags: bit 0 repeat, bit 1 smooth. |
 | FRAMES | 2 | `u32 count`, then `count` × 28-byte records: `u32 image` (directory index), `i32 x, y, w, h, hot_x, hot_y`. |
 | MUSIC | 3 | The original OGG or WAV bytes. Played in place, not copied. |
-| SOUND | 4 | The original WAV or OGG bytes. |
+| SOUND | 4 | The original WAV or OGG bytes, decoded at load. |
 | DATA | 5 | The file, verbatim. |
 
 Images are stored as compressed PNGs and decoded once at load time, which

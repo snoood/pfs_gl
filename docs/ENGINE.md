@@ -118,7 +118,7 @@ include/pfs/pfs.h        public API (the only header a game includes)
 src/pfs_core.c           pfs_run(): lifecycle + main loop + timing
 src/pfs_platform_sdl.c   SDL platform layer: window, GL context, events,
                          keyboard, gamepad, clock, file reading
-src/pfs_audio_sdl.c      SDL audio device + music player (mixer callback)
+src/pfs_audio_sdl.c      audio device, music player, sound effects + trigger flags
 src/pfs_gl.h / .c        tiny built-in OpenGL 3.3 function loader
 src/pfs_render.c         render pipeline, batched quad renderer, shader
 src/pfs_scene.c          layers, sprites, animation, camera clamp, lights
@@ -477,14 +477,14 @@ one draw call until the texture or transform changes. Keeping sprite
 frames together on sheets keeps the number of draw calls low.
 
 1. **Virtual screen** – bind the off-screen framebuffer (virtual
-   resolution), clear to `clear_color`.
+   resolution), clear to `clear_color` × scene brightness.
 2. **World pass (lit)** – camera matrix = projection (orthographic or
    perspective, with zoom) × roll × pitch × yaw × translate(−camera
    position) (`camera_matrix()` in `pfs_camera.c`). Draw background and sprite layers in
    z order. Lighting is applied per pixel in this pass ("apply lighting"
-   in the brief).
-3. **Effect layers** – same camera, lighting off.
-4. **UI layers** – screen-space projection, lighting off.
+   in the brief), then scene brightness.
+3. **Effect layers** – same camera, lighting off, scene brightness.
+4. **UI layers** – screen-space projection, lighting off, UI brightness.
 5. **Present** – draw the virtual screen onto the window at the largest
    whole-number scale that fits, centred (letterboxed), offset by any
    screen shake. Then the flash overlay, then debug text at native window
@@ -506,6 +506,39 @@ pfs_fx_shake(4.0f, 0.4f);             /* amplitude in virtual pixels, seconds (d
 
 Both are applied in the present pass, so they affect the whole composed
 image, UI included.
+
+### Brightness (fades)
+
+There are two brightness levels. Every colour drawn in their part of the
+picture is multiplied by them:
+
+| Level | Covers |
+|---|---|
+| scene | background, sprite and effect layers, and the clear colour |
+| UI | UI layers |
+
+```c
+pfs_set_brightness(0.5f);          /* both at once */
+pfs_set_scene_brightness(0.0f);    /* just the scene (e.g. pause screen over black) */
+pfs_set_ui_brightness(1.0f);       /* just the UI */
+float b = pfs_scene_brightness();  /* and pfs_ui_brightness() */
+```
+
+1 is normal (the default), 0 is black. Values above 1 brighten, and
+bright colours clip to white. Negative values count as 0. The level is
+just a number; the game animates it. A fade to black over half a second,
+in `update()`:
+
+```c
+fade -= dt / 0.5f;
+if (fade < 0) fade = 0;
+pfs_set_brightness(fade);
+```
+
+The walk demo's **B** key fades to black and back this way. Brightness
+is applied in the shader, per pass, after lighting. Flash, shake and
+debug text are drawn afterwards and aren't affected, so a flash still
+shows over a black screen.
 
 ---
 
@@ -628,18 +661,86 @@ same position in the track's own sample frames.
 
 **Level** is the peak amplitude of the track's waveform over the most
 recent mix block, measured *before* volume is applied. It describes the
-sound itself, not how loud you've set it. This is the basis of the
-brief's "volume threshold triggers screen effects" (see the roadmap); the
-demo already makes the lantern flicker with it.
+sound itself, not how loud you've set it. The demo makes the lantern
+flicker with it. (Sound effects have a proper trigger flag, §12.)
 
 If no audio device can be opened, the engine prints a warning and keeps
 running silently.
 
 ---
 
-## 12. Not built yet
+## 12. Sound effects
 
-See `DEVELOPMENT_NOTES.md` → *Roadmap* for the current list: sound-effect
-banks with the level-threshold → screen-effect hook, image fonts, the
-zoom-to-sprite and camera-spin effects, the observer easter egg, and
+Sound effects are short samples, WAV or OGG, listed in the manifest with
+`sound <name> <file>` and packed as usual. Every sound is decoded into
+memory when the pack loads, so playing one costs nothing. They play at
+normal speed, mixed on top of the music.
+
+```c
+pfs_sound *boom = pfs_pack_sound(pack, "boom");  /* by name, or ...        */
+pfs_sound *s0   = pfs_pack_sound_at(pack, 0);    /* by number, in manifest
+                                                    order (pfs_pack_sound_count) */
+pfs_sound_play(boom, 0);           /* start an instance; 1 = loop the whole sample */
+pfs_sound_stop(boom);              /* stop every instance of it */
+pfs_sound_stop_all();
+pfs_sound_set_volume(boom, 0.9f);  /* 0..1 (default 1), takes effect at once */
+pfs_sound_playing(boom);           /* how many instances are playing */
+pfs_sound_length(boom);            /* seconds; also _sample_rate, _channels */
+```
+
+Each play starts a new **instance**, so a sound can overlap itself (rapid
+gunfire, say). Volume, stop and the trigger belong to the sound and act
+on all of its instances. Up to `PFS_SOUND_VOICES` (32) instances play at
+once. Past that, starting another cuts off the oldest one-shot (or the
+oldest loop if every instance is looping). Outside packs,
+`pfs_sound_load("x.wav")` and `pfs_sound_load_memory()` work too.
+
+### Trigger flag
+
+A sound can raise a flag when it gets loud. Game logic checks the flag
+and decides what to do with it: no callbacks.
+
+```c
+pfs_sound_set_trigger(boom, 0.8f);          /* 0 or lower = off (the default) */
+...
+/* in update(): */
+if (pfs_sound_triggered(boom)) pfs_fx_shake(4, 0.4f);
+```
+
+The rule: if **any** sample value of the sound played since the previous
+frame, multiplied by the sound's volume, reaches the trigger level, the
+flag is set for this frame. The test is `|value| × volume ≥ level`, with
+values scaled so full scale is 1 (a 16-bit value is divided by 32768).
+At the start of the next frame the flag is worked out afresh. With a
+trigger of 0.8 and a volume of 0.9, a 16-bit sample needs a value of at
+least 29128 or at most −29128 (0.8 / 0.9 × 32768 = 29127.1).
+Any channel of a stereo sample counts. Several instances of one sound
+share its flag.
+
+The check uses the file's own sample values (decoded from OGG), before
+resampling to the device rate and before mixing. Resampling can't add or
+remove a trigger. `pfs_sound_level(s)` gives this frame's peak × volume
+(0..1) if you'd rather compare it yourself.
+
+Timing: the flag is worked out from what the mixer produced since the last
+frame. Audio is mixed a little ahead of being heard (one device buffer,
+about 20 ms, plus the system's own latency), so the flag can arrive a
+frame or two before the sound reaches the speakers. In the walk demo,
+**Space** plays `boom`, and its flag (trigger 0.7) shakes the screen.
+
+### How it's mixed
+
+At load, each sound is decoded to float and converted once to the device
+format (48 kHz stereo) with `SDL_AudioStream`. A "peak map" is built
+alongside it: for each output frame, the loudest original sample that maps
+to it. The mixer adds every instance's converted samples × volume to the
+music, then clamps. While doing so it records each sound's highest
+peak-map value × volume. At the start of every frame (just before
+`update()`), `audio_tick()` turns that into the flag and resets it.
+
+---
+
+## 13. Not built yet
+
+See `DEVELOPMENT_NOTES.md` → *Roadmap* for the current list: image fonts, the observer easter egg, and
 more.

@@ -14,6 +14,7 @@ typedef struct pack_entry {
     pfs_frame *frames;         /* FRAMES */
     int frame_count;
     pfs_music *music;          /* MUSIC  */
+    pfs_sound *sound;          /* SOUND (decoded at load) */
 } pack_entry;
 
 struct pfs_pack {
@@ -21,6 +22,8 @@ struct pfs_pack {
     size_t size;
     pack_entry *e;
     int count;
+    pfs_sound **sounds;        /* sound entries in manifest order */
+    int sound_count;
     struct pfs_pack *next;
 };
 
@@ -77,6 +80,13 @@ pfs_pack *pfs_pack_load(const char *path)
         } else if (e->type == PFS_PACK_MUSIC) {
             e->music = pfs_music_load_memory(e->data, e->size, 0);
             if (!e->music) return fail(p, path, e->name);
+        } else if (e->type == PFS_PACK_SOUND) {
+            e->sound = pfs_sound_load_memory(e->data, e->size);
+            if (!e->sound) return fail(p, path, e->name);
+            pfs_sound **ns = realloc(p->sounds, sizeof *ns * (size_t)(p->sound_count + 1));
+            if (!ns) return fail(p, path, "out of memory");
+            p->sounds = ns;
+            p->sounds[p->sound_count++] = e->sound;
         }
     }
     for (int i = 0; i < p->count; i++) {
@@ -111,9 +121,11 @@ void pfs_pack_free(pfs_pack *p)
     for (int i = 0; p->e && i < p->count; i++) {
         pfs_image_free(p->e[i].image);
         pfs_music_free(p->e[i].music);     /* stops it if playing */
+        pfs_sound_free(p->e[i].sound);
         free(p->e[i].frames);
     }
     free(p->e);
+    free(p->sounds);
     free(p->buf);
     free(p);
 }
@@ -160,5 +172,16 @@ static const void *raw(pfs_pack *p, unsigned type, const char *name, size_t *siz
     return e ? e->data : NULL;
 }
 
-const void *pfs_pack_sound(pfs_pack *p, const char *name, size_t *size) { return raw(p, PFS_PACK_SOUND, name, size); }
+pfs_sound *pfs_pack_sound(pfs_pack *p, const char *name)
+{
+    pack_entry *e = find(p, PFS_PACK_SOUND, name);
+    return e ? e->sound : NULL;
+}
+
+int pfs_pack_sound_count(pfs_pack *p) { return p ? p->sound_count : 0; }
+
+pfs_sound *pfs_pack_sound_at(pfs_pack *p, int index)
+{
+    return p && index >= 0 && index < p->sound_count ? p->sounds[index] : NULL;
+}
 const void *pfs_pack_data(pfs_pack *p, const char *name, size_t *size)  { return raw(p, PFS_PACK_DATA, name, size); }

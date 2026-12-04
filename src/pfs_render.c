@@ -28,7 +28,7 @@ typedef struct vertex { float x, y, z, u, v, r, g, b, a; } vertex;
 static struct {
     int ready;
     GLuint prog, vao, vbo;
-    GLint u_mvp, u_tex, u_lit, u_ambient, u_light_count, u_light_a, u_light_c;
+    GLint u_mvp, u_tex, u_lit, u_bright, u_ambient, u_light_count, u_light_a, u_light_c;
     vertex verts[MAX_QUADS * 6];
     int count;              /* vertices queued */
     GLuint cur_tex;
@@ -55,6 +55,7 @@ static const char *FS =
     "in vec2 v_uv; in vec4 v_col; in vec2 v_world;\n"
     "uniform sampler2D u_tex;\n"
     "uniform int  u_lit;\n"
+    "uniform float u_bright;   /* brightness multiplier, 1 = normal */\n"
     "uniform vec3 u_ambient;\n"
     "uniform int  u_light_count;\n"
     "uniform vec4 u_light_a[" "32" "];  /* x, y, radius, intensity */\n"
@@ -72,7 +73,7 @@ static const char *FS =
     "    }\n"
     "    c.rgb *= l;\n"
     "  }\n"
-    "  frag = c;\n"
+    "  frag = vec4(c.rgb * u_bright, c.a);\n"
     "}\n";
 
 static GLuint compile(GLenum type, const char *src)
@@ -101,11 +102,12 @@ static void flush(void)
     R.count = 0;
 }
 
-static void set_mvp(const mat4 *m, int lit)
+static void set_mvp(const mat4 *m, int lit, float bright)
 {
     flush();
     glUniformMatrix4fv(R.u_mvp, 1, GL_FALSE, m->m);
     glUniform1i(R.u_lit, lit);
+    glUniform1f(R.u_bright, bright);
 }
 
 /* Queue one axis-aligned quad. (x0,y0) top-left, (x1,y1) bottom-right. */
@@ -167,6 +169,7 @@ int render_init(void)
     R.u_mvp = glGetUniformLocation(R.prog, "u_mvp");
     R.u_tex = glGetUniformLocation(R.prog, "u_tex");
     R.u_lit = glGetUniformLocation(R.prog, "u_lit");
+    R.u_bright = glGetUniformLocation(R.prog, "u_bright");
     R.u_ambient = glGetUniformLocation(R.prog, "u_ambient");
     R.u_light_count = glGetUniformLocation(R.prog, "u_light_count");
     R.u_light_a = glGetUniformLocation(R.prog, "u_light_a");
@@ -419,6 +422,10 @@ void render_frame(void)
 {
     float clear[3];
     pfs_rgb(G.cfg.clear_color, clear);
+    for (int i = 0; i < 3; i++) {             /* the clear colour is part of the scene */
+        clear[i] *= G.bright_scene;
+        if (clear[i] > 1) clear[i] = 1;
+    }
 
     glUseProgram(R.prog);
     glBindVertexArray(R.vao);
@@ -437,7 +444,7 @@ void render_frame(void)
     mat4 world = camera_matrix();
 
     /* 2. world pass: backgrounds + sprites, lit */
-    set_mvp(&world, 1);
+    set_mvp(&world, 1, G.bright_scene);
     upload_lights();
     int n = gather(is_world);
     for (int i = 0; i < n; i++) {
@@ -446,13 +453,13 @@ void render_frame(void)
     }
 
     /* 3. effect layers, unlit */
-    set_mvp(&world, 0);
+    set_mvp(&world, 0, G.bright_scene);
     n = gather(is_effect);
     for (int i = 0; i < n; i++) draw_image_layer(R.sorted[i]);
 
     /* 4. UI layers, screen space */
     mat4 ui = mat4_ortho(0, (float)R.vw, (float)R.vh, 0, -4096, 4096);
-    set_mvp(&ui, 0);
+    set_mvp(&ui, 0, G.bright_ui);
     n = gather(is_ui);
     for (int i = 0; i < n; i++) draw_sprite_layer(R.sorted[i]);
     flush();
@@ -475,7 +482,7 @@ void render_frame(void)
     float py = floorf((dh - ph) * 0.5f + G.shake_y * s);
 
     mat4 win = mat4_ortho(0, (float)dw, (float)dh, 0, -1, 1);
-    set_mvp(&win, 0);
+    set_mvp(&win, 0, 1.0f);
     const float white[4] = { 1, 1, 1, 1 };
     /* FBO rows are bottom-up, so flip v */
     quad(R.fbo_tex, px, py, px + pw, py + ph, 0, 0, 1, 1, 0, white);

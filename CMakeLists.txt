@@ -102,7 +102,8 @@ target_compile_options(demo_walk PRIVATE ${PFS_WARN})
 pfs_copy_runtime(demo_walk)
 
 file(GLOB WALK_ASSETS ${CMAKE_SOURCE_DIR}/demos/walk/assets/*.png
-                      ${CMAKE_SOURCE_DIR}/demos/walk/assets/*.ogg)
+                      ${CMAKE_SOURCE_DIR}/demos/walk/assets/*.ogg
+                      ${CMAKE_SOURCE_DIR}/demos/walk/assets/*.wav)
 pfs_add_pack(walk_pack ${CMAKE_SOURCE_DIR}/demos/walk/assets/walk.manifest
              ${CMAKE_SOURCE_DIR}/bin/walk.pfs ${WALK_ASSETS})
 add_dependencies(demo_walk walk_pack)

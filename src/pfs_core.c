@@ -98,6 +98,7 @@ int pfs_run(const pfs_config *cfg_in, const pfs_callbacks *cb, void *user)
     while (G.running) {
         plat_poll();                               /* 1. input   */
         if (!G.running) break;
+        audio_tick();                              /*    sound trigger flags */
         if (cb && cb->update) cb->update(user, (float)dt);  /* 2. logic */
         scene_tick((float)dt);                     /* 3. engine  */
         fx_tick((float)dt);

@@ -11,6 +11,7 @@ void scene_init(void)
     G.camera.y = G.cfg.virtual_height * 0.5f;
     G.camera.z = PFS_CAMERA_Z;
     G.ambient[0] = G.ambient[1] = G.ambient[2] = 1.0f;
+    G.bright_scene = G.bright_ui = 1.0f;
 }
 
 void scene_shutdown(void)

@@ -39,6 +39,7 @@ typedef struct pfs_engine {
     pfs_light lights[PFS_MAX_LIGHTS];
     uint8_t light_used[PFS_MAX_LIGHTS];
     float ambient[3];
+    float bright_scene, bright_ui;   /* brightness multipliers, 1 = normal */
     pfs_image *images;
 
     /* screen effects */
@@ -74,6 +75,7 @@ const char *plat_base_path(void);
 /* audio (pfs_audio_sdl.c) - failures leave audio silently disabled */
 void audio_init(void);
 void audio_shutdown(void);
+void audio_tick(void);   /* latch sound trigger flags for this frame */
 
 /* renderer (pfs_render.c) */
 int  render_init(void);
