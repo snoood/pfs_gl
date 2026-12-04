@@ -43,6 +43,57 @@ stopping, position and sample counts, volume vs. level, WAV and OGG. It
 runs headless with SDL's `offscreen` video and `disk` audio drivers, so
 it needs no display or speakers.
 
+| Test | Needs GPU | What it checks |
+|---|---|---|
+| `engine` | yes (label `gpu`) | pack loading, music playback |
+| `pack_build` | no | packer builds the demo pack from its manifest |
+| `pack_list` | no | `pfs_pack --list` reads the pack back |
+| `pack_rejects_bad_frame` | no | packer rejects a frame outside its image |
+
+`ctest --test-dir build -LE gpu` runs only the tests that need no OpenGL.
+
+CMake options: `-DPFS_WERROR=ON` treats warnings as errors (CI uses it on
+Linux); `-DPFS_TEST_VIDEO_DRIVER=x11` runs the GPU test on an X display
+instead of SDL's `offscreen` driver.
+
+### Continuous integration
+
+`.github/workflows/build.yml` builds and tests on every push and pull
+request:
+
+| Platform | Compiler | Tests |
+|---|---|---|
+| Linux (Ubuntu 24.04) | gcc and clang, warnings as errors | all, with the GPU test on a virtual X display using Mesa's software OpenGL |
+| Windows (x64) | MSVC (Visual Studio 2022), SDL2 dev package from libsdl.org | all except `gpu` |
+| macOS (Apple Silicon) | Apple clang, SDL2 from Homebrew | all except `gpu` |
+
+CI machines for Windows and macOS have no usable OpenGL 3.3, so the
+rendering test runs on Linux only; manual testing covers the real GPUs.
+Each run uploads its `bin/` folder as a downloadable artifact. The
+Windows one includes `SDL2.dll` and runs as-is. The macOS one needs SDL2
+installed (`brew install sdl2`).
+
+### Building on Windows
+
+Install Visual Studio (with C++), CMake, and the SDL2 development package
+for Visual C++ (`SDL2-devel-2.32.10-VC.zip` from the SDL releases page).
+Then:
+
+```bat
+cmake -S . -B build -DSDL2_DIR=C:\path\to\SDL2-2.32.10\cmake
+cmake --build build --config Release
+bin\demo_walk.exe
+```
+
+`SDL2.dll` is copied next to the executables automatically.
+
+### Building on macOS
+
+```bash
+brew install sdl2 cmake
+cmake -S . -B build && cmake --build build -j && ./bin/demo_walk
+```
+
 ### Testing hooks
 
 | Environment variable | Effect |
@@ -235,13 +286,33 @@ keeps creation order); then effect layers by `z`; then UI layers by `z`.
 A background with a higher `z` than a sprite layer is drawn over it,
 which is how you make foreground scenery.
 
-**Offset and parallax (background/effect layers).** `offset_x/y` is where
-the image's top-left sits. `scroll_x/y` is the parallax factor:
+**Offset and scroll multiplier (background/effect layers).** `offset_x/y`
+is where the image's top-left sits. `scroll_x/y` is the **scroll
+multiplier**: how fast the layer scrolls compared with the camera,
+per axis. Both default to `1`.
 
-* `1.0` – fixed to the world (moves with the scenery);
-* `0.0` – fixed to the screen (the camera doesn't move it);
-* `0.5` – moves at half speed (distant hills); `> 1` – nearer than the
-  scene (cloud shadows, foreground fog).
+* `1.0` – normal speed: the layer moves with the world;
+* `2.0` – double speed: feels nearer than the scene (foreground fog,
+  cloud shadows);
+* `0.5` – half speed: feels further away (distant hills, sky);
+* `0.0` – doesn't scroll: fixed to the screen;
+* negative values scroll the opposite way.
+
+Stacking layers with different multipliers gives classic parallax:
+
+```c
+pfs_layer *sky   = pfs_layer_background(0, sky_img,   PFS_REPEAT_X);
+pfs_layer *hills = pfs_layer_background(1, hills_img, PFS_REPEAT_X);
+pfs_layer *fog   = pfs_layer_effect(0, fog_img, PFS_REPEAT_X | PFS_REPEAT_Y);
+sky->scroll_x   = 0.25f;  sky->scroll_y = 0;   /* barely moves */
+hills->scroll_x = 0.5f;   hills->scroll_y = 0;
+fog->scroll_x   = 2.0f;   fog->scroll_y = 2.0f; /* rushes past */
+```
+
+The maths: a layer pixel at `L` appears at world position
+`L + offset + camera_top_left × (1 − scroll)`. So when the camera moves
+by Δ, the layer moves on screen by `Δ × scroll`. The multiplier is
+independent of zoom.
 
 With `PFS_REPEAT_X/Y` the image tiles endlessly in that direction, which
 needs an image made with `PFS_IMAGE_REPEAT`. Animate `offset_x/y` to make

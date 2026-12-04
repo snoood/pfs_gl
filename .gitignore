@@ -69,5 +69,4 @@ bin/*
 # Editor backups
 *~
 
-DEVELOPMENT_NOTES.md
-CLAUDE.md
+.github/

@@ -1,0 +1,3 @@
+# Must be REJECTED by pfs_pack: the frame lies outside the 128x64 image.
+image  sheet  ../../demos/walk/assets/sheet.png
+frame  oops   sheet  120 0  16 16  0 0

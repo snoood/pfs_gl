@@ -215,8 +215,11 @@ struct pfs_layer {
     /* Background / effect layers */
     pfs_image *image;
     float offset_x, offset_y;  /* where the image's top-left sits        */
-    float scroll_x, scroll_y;  /* parallax: 1 = locked to world,
-                                  0 = locked to screen, 0.5 = half speed */
+    /* Scroll multiplier per axis (default 1): how fast the layer scrolls
+     * relative to the camera. 1 = normal (moves with the world),
+     * 2 = double speed, 0.5 = half speed (distant parallax),
+     * 0 = doesn't scroll (fixed to the screen). Negative reverses. */
+    float scroll_x, scroll_y;
 
     /* Sprite / UI layers (managed via pfs_sprite_new/free) */
     pfs_sprite **sprites;

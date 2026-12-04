@@ -12,14 +12,39 @@ endif()
 # PNG and OGG decoding come from the vendored stb files in third_party/.
 find_package(SDL2 REQUIRED)
 
-# Executables (and built packs) go to ./bin
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
+# Executables (and built packs) go to ./bin. The $<1:...> generator
+# expression stops multi-config generators (Visual Studio, Xcode) from
+# adding a per-config subfolder, so games find packs next to themselves.
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY $<1:${CMAKE_SOURCE_DIR}/bin>)
+
+option(PFS_WERROR "Treat compiler warnings as errors" OFF)
+# Video driver for tests that open a window: "offscreen" needs no display
+# (EGL); CI on Linux uses "x11" under a virtual X server instead.
+set(PFS_TEST_VIDEO_DRIVER "offscreen" CACHE STRING "SDL_VIDEODRIVER for ctest")
 
 if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     set(PFS_WARN -Wall -Wextra -Wno-unused-parameter)
+    if(PFS_WERROR)
+        list(APPEND PFS_WARN -Werror)
+    endif()
 elseif(MSVC)
     set(PFS_WARN /W3 /D_CRT_SECURE_NO_WARNINGS)
+    if(PFS_WERROR)
+        list(APPEND PFS_WARN /WX)
+    endif()
 endif()
+
+# On Windows, copy SDL2.dll next to an executable so it runs from bin/.
+function(pfs_copy_runtime target)
+    if(WIN32)
+        get_target_property(_type SDL2::SDL2 TYPE)
+        if(_type STREQUAL "SHARED_LIBRARY")
+            add_custom_command(TARGET ${target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:${target}>)
+        endif()
+    endif()
+endfunction()
 
 # --- vendored single-file libraries (compiled once, shared) -------------
 add_library(pfs_stb OBJECT src/pfs_stb.c)
@@ -73,6 +98,7 @@ endfunction()
 add_executable(demo_walk demos/walk/main.c)
 target_link_libraries(demo_walk PRIVATE pfs)
 target_compile_options(demo_walk PRIVATE ${PFS_WARN})
+pfs_copy_runtime(demo_walk)
 
 file(GLOB WALK_ASSETS ${CMAKE_SOURCE_DIR}/demos/walk/assets/*.png
                       ${CMAKE_SOURCE_DIR}/demos/walk/assets/*.ogg)
@@ -86,8 +112,17 @@ add_executable(test_engine tests/test_engine.c)
 target_link_libraries(test_engine PRIVATE pfs)
 target_compile_options(test_engine PRIVATE ${PFS_WARN})
 add_dependencies(test_engine walk_pack)
+pfs_copy_runtime(test_engine)
 add_test(NAME engine COMMAND test_engine ${CMAKE_SOURCE_DIR}/bin/walk.pfs)
-add_test(NAME pack_list COMMAND pfs_pack --list ${CMAKE_SOURCE_DIR}/bin/walk.pfs)
-# headless: no window, audio written to a file instead of the speakers
-set_tests_properties(engine PROPERTIES ENVIRONMENT
-    "SDL_VIDEODRIVER=offscreen;SDL_AUDIODRIVER=disk;SDL_DISKAUDIOFILE=${CMAKE_BINARY_DIR}/test_audio.raw")
+# Packer tests (no GPU needed - these run on every CI platform)
+add_test(NAME pack_build COMMAND pfs_pack
+         ${CMAKE_SOURCE_DIR}/demos/walk/assets/walk.manifest ${CMAKE_BINARY_DIR}/test_walk.pfs)
+add_test(NAME pack_list COMMAND pfs_pack --list ${CMAKE_BINARY_DIR}/test_walk.pfs)
+set_tests_properties(pack_list PROPERTIES DEPENDS pack_build)
+add_test(NAME pack_rejects_bad_frame COMMAND pfs_pack
+         ${CMAKE_SOURCE_DIR}/tests/data/bad_frame.manifest ${CMAKE_BINARY_DIR}/bad.pfs)
+set_tests_properties(pack_rejects_bad_frame PROPERTIES PASS_REGULAR_EXPRESSION "is outside image")
+# headless: no visible window, audio written to a file instead of the
+# speakers. Label "gpu": needs an OpenGL 3.3 driver (ctest -LE gpu skips it).
+set_tests_properties(engine PROPERTIES LABELS gpu ENVIRONMENT
+    "SDL_VIDEODRIVER=${PFS_TEST_VIDEO_DRIVER};SDL_AUDIODRIVER=disk;SDL_DISKAUDIOFILE=${CMAKE_BINARY_DIR}/test_audio.raw")

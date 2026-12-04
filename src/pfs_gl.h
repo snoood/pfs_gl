@@ -13,7 +13,8 @@
 
 #include <stddef.h>
 
-#if defined(_WIN32) && !defined(APIENTRY)
+/* GL entry points use the stdcall convention on Windows (matters on 32-bit). */
+#if defined(_WIN32)
 #define PFS_APIENTRY __stdcall
 #else
 #define PFS_APIENTRY
