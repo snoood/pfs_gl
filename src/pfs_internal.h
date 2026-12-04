@@ -1,0 +1,108 @@
+/*
+ * pfs_internal.h - engine-private state shared between the src/ modules.
+ * Nothing here is part of the public API.
+ */
+#ifndef PFS_INTERNAL_H
+#define PFS_INTERNAL_H
+
+#include "pfs/pfs.h"
+#include "pfs_gl.h"
+
+#define PFS_LAYER_DEPTH 16.0f  /* world units between consecutive z planes */
+
+struct pfs_image {
+    GLuint tex;
+    int w, h, flags;
+    struct pfs_image *next;    /* engine-wide list for cleanup */
+};
+
+typedef struct pfs_text_cmd {
+    float x, y, scale;
+    uint32_t color;
+    int start, len;            /* range in G.text_chars */
+} pfs_text_cmd;
+
+typedef struct pfs_engine {
+    pfs_config cfg;
+    int running;
+    double start_time;
+    uint64_t frames;
+    float fps;
+
+    /* input */
+    uint8_t keys[PFS_KEY_COUNT], keys_prev[PFS_KEY_COUNT];
+    uint8_t btn[PFS_BTN_COUNT], btn_prev[PFS_BTN_COUNT];
+
+    /* scene */
+    pfs_layer **layers;
+    int layer_count, layer_cap;
+    pfs_camera camera;
+    pfs_light lights[PFS_MAX_LIGHTS];
+    uint8_t light_used[PFS_MAX_LIGHTS];
+    float ambient[3];
+    pfs_image *images;
+
+    /* screen effects */
+    float flash_rgb[3], flash_strength, flash_time, flash_dur;
+    float shake_px, shake_time, shake_dur;
+    float shake_x, shake_y;    /* current offset in virtual pixels */
+
+    /* debug text queue (reset each frame) */
+    pfs_text_cmd *text_cmds;
+    int text_count, text_cap;
+    char *text_chars;
+    int text_len, text_chars_cap;
+
+    char screenshot_path[1024];
+} pfs_engine;
+
+extern pfs_engine G;
+
+/* platform (pfs_platform_sdl.c) */
+int    plat_init(const pfs_config *cfg);
+void   plat_shutdown(void);
+void   plat_poll(void);        /* pump events, update G.keys / G.btn */
+void   plat_swap(void);
+void   plat_drawable_size(int *w, int *h);
+double plat_time(void);
+void   plat_sleep(double seconds);
+/* Read a whole file into malloc'd memory (caller frees). NULL on error. */
+void  *plat_read_file(const char *path, size_t *size);
+const char *plat_base_path(void);
+
+/* audio (pfs_audio_sdl.c) - failures leave audio silently disabled */
+void audio_init(void);
+void audio_shutdown(void);
+
+/* renderer (pfs_render.c) */
+int  render_init(void);
+void render_shutdown(void);
+void render_frame(void);
+
+/* scene (pfs_scene.c) */
+void scene_init(void);
+void scene_tick(float dt);     /* animations, camera clamp */
+void scene_shutdown(void);
+
+/* effects (pfs_fx.c) */
+void fx_tick(float dt);
+
+/* text (pfs_text.c) */
+void   text_reset(void);
+GLuint text_build_atlas(int *w, int *h);
+int    text_glyph(unsigned char ch, int *sx, int *sy);
+
+/* packs (pfs_pack.c) */
+void packs_free_all(void);
+
+/* images (pfs_image.c) */
+void images_free_all(void);
+
+static inline void pfs_rgb(uint32_t c, float out[3])
+{
+    out[0] = ((c >> 16) & 0xFF) / 255.0f;
+    out[1] = ((c >> 8) & 0xFF) / 255.0f;
+    out[2] = (c & 0xFF) / 255.0f;
+}
+
+#endif

@@ -1,0 +1,22 @@
+# Asset manifest for demo_walk -> built into bin/walk.pfs by tools/pfs_pack
+# (CMake does this automatically; see docs/ASSETS.md for the syntax).
+
+# --- images ---------------------------------------------------------------
+image  sheet   sheet.png                 # all sprites, 16x16 cells
+image  ground  ground.png  repeat        # tiles under the whole world
+image  clouds  clouds.png  repeat        # translucent cloud shadows
+
+# --- player walk cycles: stand, step L, stand, step R ----------------------
+#      set          image  cell   hot   cells (col,row)
+grid   hero_down    sheet  16 16  8 15  0,0 1,0 0,0 2,0
+grid   hero_up      sheet  16 16  8 15  0,1 1,1 0,1 2,1
+grid   hero_side    sheet  16 16  8 15  0,2 1,2 0,2 2,2
+
+# --- props: frame <set> <image> x y w h hot_x hot_y ------------------------
+frame  gem          sheet  48 0  8  8   4  7
+frame  gem          sheet  56 0  8  8   4  7
+frame  tree         sheet  64 0  16 19  8 18
+frame  rock         sheet  80 0  12 10  6  9
+
+# --- audio --------------------------------------------------------------------
+music  theme        theme.ogg

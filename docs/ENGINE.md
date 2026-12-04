@@ -1,0 +1,460 @@
+# pfs_gl engine guide
+
+How the engine is put together, how a frame gets to the screen, and how
+to write a game against it. This document tracks the code: if you change
+behaviour, update the matching section.
+
+![walk demo](images/walk_demo.png)
+
+*`demo_walk` at dusk: tiled ground (background layer), trees, rocks, gems
+and the player (one y-sorted sprite layer), lantern + gem point lights,
+drifting cloud shadows (effect layer), gem counter (UI layer), debug
+text and the music readout. Everything is loaded from one asset pack.*
+
+---
+
+## 1. Building and running
+
+Requirements: a C99 compiler, CMake ≥ 3.16, SDL2 development files, and
+a GPU/driver with OpenGL 3.3 core. There are no other dependencies: you
+don't need OpenGL headers or a GL import library at build time (see §8),
+and PNG/OGG decoding comes from the vendored `stb` files in
+`third_party/`.
+
+```bash
+cmake -S . -B build
+cmake --build build -j
+./bin/demo_walk
+```
+
+Executables are written to `bin/`, along with packs built from demo
+manifests (`bin/walk.pfs`). The engine is a static library (`libpfs.a`)
+that games link against. The asset packer (`bin/pfs_pack`) is described
+in [ASSETS.md](ASSETS.md).
+
+### Automated tests
+
+```bash
+ctest --test-dir build
+```
+
+`tests/test_engine.c` checks pack loading and music playback: looping,
+stopping, position and sample counts, volume vs. level, WAV and OGG. It
+runs headless with SDL's `offscreen` video and `disk` audio drivers, so
+it needs no display or speakers.
+
+### Testing hooks
+
+| Environment variable | Effect |
+|---|---|
+| `PFS_MAX_FRAMES=N` | Quit cleanly after N frames |
+| `PFS_SCREENSHOT=file.ppm` | Save the final frame (used with `PFS_MAX_FRAMES`) |
+| `SDL_VIDEODRIVER=offscreen` | (SDL) render without opening a visible window |
+| `SDL_AUDIODRIVER=disk` | (SDL) write mixed audio to `SDL_DISKAUDIOFILE` instead of the speakers |
+
+Example: a headless smoke test that writes a screenshot:
+
+```bash
+SDL_VIDEODRIVER=offscreen PFS_MAX_FRAMES=120 PFS_SCREENSHOT=/tmp/shot.ppm ./bin/demo_walk --auto
+```
+
+---
+
+## 2. Source layout
+
+```
+include/pfs/pfs.h        public API (the only header a game includes)
+src/pfs_core.c           pfs_run(): lifecycle + main loop + timing
+src/pfs_platform_sdl.c   SDL platform layer: window, GL context, events,
+                         keyboard, gamepad, clock, file reading
+src/pfs_audio_sdl.c      SDL audio device + music player (mixer callback)
+src/pfs_gl.h / .c        tiny built-in OpenGL 3.3 function loader
+src/pfs_render.c         render pipeline, batched quad renderer, shader
+src/pfs_scene.c          layers, sprites, animation, camera, lights
+src/pfs_image.c          GPU images (create / load PNG, BMP, TGA), canvas
+src/pfs_pack.c           loading .pfs asset packs
+src/pfs_pack_format.h    the pack file layout (shared with the packer)
+src/pfs_stb.c            compiles the vendored stb_image / stb_vorbis
+src/pfs_fx.c             screen flash and shake
+src/pfs_text.c           built-in debug font + per-frame text queue
+src/pfs_debug_font.h     generated 8x16 font bitmap (tools/gen_debug_font.py)
+src/pfs_math.h           4x4 matrix helpers
+src/pfs_internal.h       engine-private shared state (`G`)
+demos/walk/main.c        the first demo
+demos/walk/assets/       its PNGs, OGG music, manifest + generator scripts
+tools/pfs_pack/          the asset packer (see ASSETS.md)
+tools/gen_debug_font.py  regenerates pfs_debug_font.h from a TTF
+tests/test_engine.c      automated tests (ctest)
+third_party/stb/         stb_image.h v2.30, stb_vorbis.c v1.22 (public domain)
+```
+
+The engine keeps a single global state struct (`G` in `pfs_core.c`). That
+fits the "one game, one screen" model of the consoles we're imitating and
+keeps the API free of context pointers.
+
+---
+
+## 3. Lifecycle
+
+A game supplies three callbacks and calls `pfs_run()`:
+
+```c
+#include "pfs/pfs.h"
+
+static int  my_init(void *user)            { /* build images, layers, sprites */ return 0; }
+static void my_update(void *user, float dt){ /* input, movement, collisions   */ }
+
+int main(void)
+{
+    pfs_config cfg = pfs_default_config();   /* 320x240 (4:3), x3 window, 60 fps */
+    cfg.title = "my game";
+    pfs_callbacks cb = { my_init, my_update, NULL /* shutdown */ };
+    return pfs_run(&cfg, &cb, NULL);
+}
+```
+
+`pfs_run()` performs the three phases from the brief:
+
+1. **Initialisation / asset loading** – SDL window, OpenGL context, GL
+   function loading, renderer resources, audio device, empty scene; then
+   your `init()`, which typically loads a pack and builds the scene.
+2. **Main loop** – once per frame:
+   1. poll window events, keyboard and gamepad;
+   2. call your `update(dt)` – game logic, collisions, triggering effects;
+   3. engine tick – advance sprite animations and effect timers, clamp the
+      camera to its bounds;
+   4. render the frame (§5) and swap;
+   5. sleep until the next frame is due.
+3. **Clean exit** – when `pfs_quit()` is called or the window is closed:
+   your `shutdown()`, then every layer, sprite, pack, music track, image
+   and GL object is freed, and the audio device and window are closed.
+
+### Timing
+
+`update()` always receives a fixed `dt = 1 / target_fps`. The loop keeps a
+running deadline and sleeps until it (coarse `SDL_Delay` followed by a
+short spin for accuracy). With vsync on, the buffer swap usually provides
+the pacing and the sleep is near zero. If the game falls more than 250 ms
+behind, the deadline resyncs rather than trying to catch up.
+
+---
+
+## 4. The scene model
+
+### Coordinates
+
+* **World / scene**: pixels, origin top-left, +y down. The camera decides
+  which part is visible.
+* **UI**: virtual-screen pixels (default 320×240, 4:3), origin top-left.
+* **Debug text**: real window pixels.
+
+The scene is drawn at the **virtual resolution** into an off-screen
+buffer, then scaled up to the window with nearest-neighbour filtering.
+This gives crisp, uniformly sized pixels at any window size, the way an
+old console looks on a modern display.
+
+### Images and the canvas
+
+`pfs_image` is a GPU texture. Normally images come from an asset pack
+(§10). They can also be loaded directly or created from memory:
+
+```c
+pfs_image *img = pfs_image_load("hero.png", flags);       /* PNG, BMP, TGA */
+pfs_image *img = pfs_image_load_memory(bytes, size, flags);
+pfs_image *img = pfs_image_create(w, h, rgba_bytes, flags);
+```
+
+Flags: `PFS_IMAGE_REPEAT` (needed for tiling background layers),
+`PFS_IMAGE_SMOOTH` (bilinear filtering; the default is crisp).
+
+`pfs_canvas` is a CPU-side RGBA buffer for making images in code
+(procedural textures, quick prototypes). It can plot pixels, fill rectangles and draw
+**pixel art from strings**:
+
+```c
+static const pfs_palette_entry pal[] = { {'k',0x1a1c2c,0}, {'c',0x73eff7,0} };
+static const char *gem[] = { "..kk..", ".kcck.", "kcccck", ".kcck.", "..kk.." };
+pfs_canvas *c = pfs_canvas_new(64, 64);
+pfs_canvas_art(c, 0, 0, gem, 5, pal, 2);    /* '.' and ' ' are transparent */
+pfs_image *sheet = pfs_canvas_to_image(c, 0);
+pfs_canvas_free(c);
+```
+
+### Frames
+
+A **frame** is a rectangle on an image plus a **hotspot** inside that
+rectangle:
+
+```c
+pfs_frame f = { sheet, /*x,y,w,h*/ 0, 0, 16, 16, /*hot_x,hot_y*/ 8, 15 };
+```
+
+When a sprite is drawn, its current frame's hotspot is placed exactly at
+the sprite's `(x, y)`. With the hotspot at the feet (as above), `y` *is*
+the ground line. That makes depth sorting and placement easy, and lets
+frames of different sizes line up. Several frames can share the same
+rectangle; for example, a walk cycle stand–left–stand–right uses the stand
+cell twice.
+
+### Sprites
+
+```c
+pfs_sprite *s = pfs_sprite_new(layer, frames, frame_count);
+s->x = 100; s->y = 80;
+pfs_sprite_play(s, first_frame, count, fps);   /* looped animation */
+```
+
+Fields you can change directly: position, `frame`, `visible`, `flip_x`,
+`flip_y`, `alpha`, `tint`, `scale`, `user`.
+
+Sprite-level `width`, `height`, `hot_x`, `hot_y` define the **collision
+box**. They default to frame 0's size and hotspot. Override them to
+collide with only part of the art, such as the feet of a character or
+the trunk of a tree:
+
+```c
+player->width = 10; player->height = 5; player->hot_x = 5; player->hot_y = 5;
+pfs_rect box = pfs_sprite_box(player);     /* world-space AABB */
+if (pfs_sprite_overlap(player, gem)) { ... }
+```
+
+### Layers
+
+| Kind | Created with | Space | Lit | Contents |
+|---|---|---|---|---|
+| Background | `pfs_layer_background(z, img, flags)` | world | yes | one image, offset, parallax, repeat X/Y |
+| Sprites | `pfs_layer_sprites(z, flags)` | world | yes | sprites; `PFS_SORT_Y` for top-down depth |
+| Effect | `pfs_layer_effect(z, img, flags)` | world | no | like background, drawn over the lit scene |
+| UI | `pfs_layer_ui(z)` | screen | no | sprites positioned in screen pixels |
+
+Every layer has `visible`, `alpha` (whole-layer opacity), `tint` and `z`.
+Per-pixel alpha in images always blends.
+
+**Draw order:** all background + sprite layers, sorted by `z` (equal z
+keeps creation order); then effect layers by `z`; then UI layers by `z`.
+A background with a higher `z` than a sprite layer is drawn over it,
+which is how you make foreground scenery.
+
+**Offset and parallax (background/effect layers).** `offset_x/y` is where
+the image's top-left sits. `scroll_x/y` is the parallax factor:
+
+* `1.0` – fixed to the world (moves with the scenery);
+* `0.0` – fixed to the screen (the camera doesn't move it);
+* `0.5` – moves at half speed (distant hills); `> 1` – nearer than the
+  scene (cloud shadows, foreground fog).
+
+With `PFS_REPEAT_X/Y` the image tiles endlessly in that direction, which
+needs an image made with `PFS_IMAGE_REPEAT`. Animate `offset_x/y` to make
+it drift. **`PFS_SORT_Y`** on a sprite layer draws sprites in order of
+their `y` so that things lower on the screen overlap things above them.
+
+### Camera
+
+```c
+pfs_camera *cam = pfs_camera_get();
+cam->x = player->x; cam->y = player->y;   /* world point at screen centre */
+cam->zoom = 2.0f;                         /* 2x magnification */
+cam->bounds_w = WORLD_W; cam->bounds_h = WORLD_H;   /* optional clamp */
+```
+
+`roll` rotates around the view axis. `spin` rotates around the vertical
+axis and is reserved for the camera-spin effect; the matrix already
+supports it (see §9). The camera position is snapped to the pixel grid at
+the current zoom so pixel art doesn't shimmer while scrolling.
+
+### Lighting
+
+```c
+pfs_set_ambient(0x5468b0, 0.35f);                     /* moonlit night */
+pfs_light *l = pfs_light_add(x, y, 0xffc070, 1.1f, 96); /* colour, intensity, radius */
+l->x = player->x;      /* move it every frame */
+l->enabled = 0;        /* or switch it off */
+```
+
+Lights are omni-directional and always shine straight down onto the
+scene. For each pixel of a lit layer:
+
+```
+light  = ambient + Σ colour × intensity × (1 − distance/radius)²
+output = texel × light
+```
+
+The default ambient is white at level 1, so a scene with no lights set
+looks unlit. Up to `PFS_MAX_LIGHTS` (32) at a time. Effect layers, UI and
+debug text ignore lighting.
+
+---
+
+## 5. The render pipeline (per frame)
+
+All drawing goes through one batched quad renderer (`quad()` in
+`pfs_render.c`) and one shader. Quads are queued and sent to the GPU in
+one draw call until the texture or transform changes. Keeping sprite
+frames together on sheets keeps the number of draw calls low.
+
+1. **Virtual screen** – bind the off-screen framebuffer (virtual
+   resolution), clear to `clear_color`.
+2. **World pass (lit)** – camera matrix = orthographic projection × zoom ×
+   roll × spin × translate(−camera). Draw background and sprite layers in
+   z order. Lighting is applied per pixel in this pass ("apply lighting"
+   in the brief).
+3. **Effect layers** – same camera, lighting off.
+4. **UI layers** – screen-space projection, lighting off.
+5. **Present** – draw the virtual screen onto the window at the largest
+   whole-number scale that fits, centred (letterboxed), offset by any
+   screen shake. Then the flash overlay, then debug text at native window
+   resolution.
+6. **Screenshot** (if requested) and **swap**.
+
+Each layer also has a 3D depth (`z × 16` world units). With the camera
+facing straight on, that changes nothing visually, but it's in place for
+the 2.5D effects: tilting or spinning the camera will separate the planes.
+
+---
+
+## 6. Screen effects
+
+```c
+pfs_fx_flash(0xffffff, 0.8f, 0.3f);   /* colour, peak opacity, seconds (fades out) */
+pfs_fx_shake(4.0f, 0.4f);             /* amplitude in virtual pixels, seconds (decays) */
+```
+
+Both are applied in the present pass, so they affect the whole composed
+image, UI included.
+
+---
+
+## 7. Input
+
+Virtual console buttons map the keyboard and the first connected gamepad
+(hot-plug supported) onto one set of buttons:
+
+| Button | Keyboard | Gamepad |
+|---|---|---|
+| `PFS_BTN_UP/DOWN/LEFT/RIGHT` | arrows, WASD | d-pad, left stick |
+| `PFS_BTN_A` | Z, J | A |
+| `PFS_BTN_B` | X, K | B |
+| `PFS_BTN_START` | Enter | Start |
+| `PFS_BTN_SELECT` | Tab | Back |
+
+`pfs_button_down()` is true while a button is held; `pfs_button_pressed()`
+is true only on the frame it goes down. For other keys use
+`pfs_key_down/pressed(PFS_KEY_*)`. Key codes are USB-HID scancodes, so
+they refer to physical positions and are the same on every keyboard
+layout.
+
+---
+
+## 8. Platform layer and OpenGL loading
+
+Only two files include SDL. `src/pfs_platform_sdl.c` implements a
+handful of `plat_*` functions (window/context, poll, swap, drawable size,
+clock, sleep, file reading, base path), and `src/pfs_audio_sdl.c` owns
+the audio device and music player. Porting to another backend means
+reimplementing those two files. Target platforms are Linux, Windows and
+macOS, all through SDL2.
+
+The engine has its own minimal OpenGL loader (`src/pfs_gl.h`). It declares
+only the GL types, constants and functions we use and resolves them at
+runtime through `SDL_GL_GetProcAddress`. That means no dependency on
+platform GL headers or GL link libraries, and the same code builds on
+Linux, Windows and macOS. To use a new GL function, add one line to the
+`PFS_GL_FUNCS` list and a matching `#define`.
+
+The engine requests an **OpenGL 3.3 core** context (forward-compatible on
+macOS), which runs on virtually any GPU from the last 15 years.
+
+---
+
+## 9. Debug text
+
+```c
+pfs_debug_text(8, 8, 0xffffff, 0, "FPS %.0f", pfs_fps());   /* scale 0 = auto */
+```
+
+It's drawn every frame you call it, in window pixels, with a drop shadow.
+The font is DejaVu Sans Mono rendered into an embedded 8×16 bitmap
+(`src/pfs_debug_font.h`), so it works on any system with no font library
+or font files. Regenerate it with `python3 tools/gen_debug_font.py
+[font.ttf]` (needs Pillow). Image-based game fonts, where each character
+is a frame on a sheet as the brief asks, are planned separately.
+
+---
+
+## 10. Asset packs
+
+A game ships its assets as one `.pfs` file built by `tools/pfs_pack` from
+a text manifest. [ASSETS.md](ASSETS.md) covers the manifest syntax,
+workflow and file format. In code:
+
+```c
+char path[1024];
+snprintf(path, sizeof path, "%sgame.pfs", pfs_base_path());  /* next to the exe */
+pfs_pack *pack = pfs_pack_load(path);
+
+pfs_image *ground = pfs_pack_image(pack, "ground");
+int n;
+const pfs_frame *walk = pfs_pack_frames(pack, "hero_down", &n);
+pfs_sprite *hero = pfs_sprite_new(layer, walk, n);
+pfs_music *theme = pfs_pack_music(pack, "theme");
+```
+
+Everything returned belongs to the pack and stays valid until
+`pfs_pack_free(pack)`. Packs still loaded at exit are freed
+automatically. To change a sprite's animation, point `sprite->frames` at
+another frame set (the demo swaps walk cycles this way when the player
+turns).
+
+---
+
+## 11. Music
+
+One track plays at a time, at normal speed, looped or once.
+
+```c
+pfs_music *theme = pfs_pack_music(pack, "theme");   /* or pfs_music_load("x.ogg") */
+pfs_music_play(theme, 1);          /* 1 = loop; replaces whatever was playing */
+pfs_music_stop();
+pfs_music_set_volume(0.7f);        /* 0..1 */
+
+pfs_music_playing();               /* 1 while a track plays (0 after a one-shot ends) */
+pfs_music_position();              /* seconds into the track (wraps when looping) */
+pfs_music_position_samples();      /* sample frames, at the track's own rate */
+pfs_music_sample_rate(NULL);       /* e.g. 44100 (NULL = current track) */
+pfs_music_length(NULL);            /* track length in seconds */
+pfs_music_level();                 /* 0..1 peak of the track's own waveform */
+```
+
+**Formats:** OGG Vorbis (recommended; streamed and decoded on the fly by
+`stb_vorbis`, so a long track uses little memory) and WAV (PCM; decoded
+once by SDL). Any sample rate and mono or stereo work.
+
+**How it plays:** the audio device runs at 48 kHz stereo float. SDL's
+mixer callback runs on its own thread and pulls from the current track
+through an `SDL_AudioStream`, which converts the track's rate, channel
+count and sample format to the device's. That's how every track plays at
+its correct speed and pitch. Then comes the level meter, then volume. All
+public calls lock the device briefly while they change player state.
+
+**Position** counts the audio actually handed to the sound device, so it
+follows what you hear (within one device buffer, about 20 ms) rather than
+how far the decoder has read ahead. `pfs_music_position_samples()` is the
+same position in the track's own sample frames.
+
+**Level** is the peak amplitude of the track's waveform over the most
+recent mix block, measured *before* volume is applied. It describes the
+sound itself, not how loud you've set it. This is the basis of the
+brief's "volume threshold triggers screen effects" (see the roadmap); the
+demo already makes the lantern flicker with it.
+
+If no audio device can be opened, the engine prints a warning and keeps
+running silently.
+
+---
+
+## 12. Not built yet
+
+See `DEVELOPMENT_NOTES.md` → *Roadmap* for the current list: sound-effect
+banks with the level-threshold → screen-effect hook, image fonts, the
+zoom-to-sprite and camera-spin effects, the observer easter egg, and
+more.

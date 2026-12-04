@@ -1,0 +1,358 @@
+/*
+ * pfs.h - public API of the pfs_gl sprite engine.
+ *
+ * A small C engine that draws 16-bit-console-style scenes with OpenGL:
+ * flat images placed on depth planes, viewed through an orthographic
+ * camera. See docs/ENGINE.md for the full guide.
+ *
+ * Conventions
+ *   - Scene ("world") coordinates are pixels, origin top-left, +y down.
+ *   - UI coordinates are virtual-screen pixels, origin top-left.
+ *   - Colours are 0xRRGGBB integers; alpha is a separate 0..1 float.
+ *   - Everything the engine creates is owned by the engine and freed by
+ *     pfs_run() on exit (or earlier by the matching *_free call).
+ */
+#ifndef PFS_H
+#define PFS_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ------------------------------------------------------------------ */
+/* Lifecycle                                                           */
+/* ------------------------------------------------------------------ */
+
+typedef struct pfs_config {
+    const char *title;
+    int virtual_width;   /* internal resolution the scene is drawn at   */
+    int virtual_height;  /* (scaled up to the window with crisp pixels) */
+    int window_scale;    /* initial window size = virtual size * scale  */
+    int target_fps;      /* logic + frame rate, e.g. 60                 */
+    int vsync;           /* 1 = request vsync                           */
+    uint32_t clear_color;/* colour behind everything (0xRRGGBB)         */
+} pfs_config;
+
+typedef struct pfs_callbacks {
+    /* Called once after the window + GL exist. Load/create assets and
+     * build the scene here. Return 0 for success, non-zero to abort. */
+    int  (*init)(void *user);
+    /* Called once per frame with a fixed timestep (1 / target_fps).
+     * Read input, move things, trigger effects. Call pfs_quit() to exit. */
+    void (*update)(void *user, float dt);
+    /* Called once before the engine tears down (assets still valid). */
+    void (*shutdown)(void *user);
+} pfs_callbacks;
+
+/* Fill a config with sensible defaults (320x240 4:3 @ x3, 60 fps, vsync). */
+pfs_config pfs_default_config(void);
+
+/* Initialise, run the main loop until pfs_quit() / window close, clean up.
+ * Returns 0 on a clean exit. */
+int  pfs_run(const pfs_config *cfg, const pfs_callbacks *cb, void *user);
+void pfs_quit(void);
+
+double   pfs_time(void);        /* seconds since pfs_run started       */
+uint64_t pfs_frame_count(void); /* frames rendered so far              */
+float    pfs_fps(void);         /* measured frames per second          */
+void     pfs_window_size(int *w, int *h); /* drawable size in pixels  */
+
+/* Directory containing the executable, with a trailing separator
+ * ("" if unknown). Use it to find packs shipped next to the game. */
+const char *pfs_base_path(void);
+
+/* ------------------------------------------------------------------ */
+/* Input                                                               */
+/* ------------------------------------------------------------------ */
+
+/* Virtual "console pad" buttons, fed by keyboard and the first gamepad.
+ *   Keyboard: arrows/WASD, Z/J = A, X/K = B, Enter = START, Tab = SELECT
+ *   Gamepad:  d-pad / left stick, A, B, Start, Back */
+typedef enum pfs_button {
+    PFS_BTN_UP, PFS_BTN_DOWN, PFS_BTN_LEFT, PFS_BTN_RIGHT,
+    PFS_BTN_A, PFS_BTN_B, PFS_BTN_START, PFS_BTN_SELECT,
+    PFS_BTN_COUNT
+} pfs_button;
+
+int pfs_button_down(pfs_button b);     /* held this frame              */
+int pfs_button_pressed(pfs_button b);  /* went down this frame         */
+
+/* Raw keys use USB-HID scancodes (layout independent), same values as
+ * SDL scancodes. A few common ones are named here. */
+enum {
+    PFS_KEY_A = 4, PFS_KEY_B, PFS_KEY_C, PFS_KEY_D, PFS_KEY_E, PFS_KEY_F,
+    PFS_KEY_G, PFS_KEY_H, PFS_KEY_I, PFS_KEY_J, PFS_KEY_K, PFS_KEY_L,
+    PFS_KEY_M, PFS_KEY_N, PFS_KEY_O, PFS_KEY_P, PFS_KEY_Q, PFS_KEY_R,
+    PFS_KEY_S, PFS_KEY_T, PFS_KEY_U, PFS_KEY_V, PFS_KEY_W, PFS_KEY_X,
+    PFS_KEY_Y, PFS_KEY_Z,
+    PFS_KEY_1 = 30, PFS_KEY_2, PFS_KEY_3, PFS_KEY_4, PFS_KEY_5,
+    PFS_KEY_6, PFS_KEY_7, PFS_KEY_8, PFS_KEY_9, PFS_KEY_0,
+    PFS_KEY_RETURN = 40, PFS_KEY_ESCAPE = 41, PFS_KEY_BACKSPACE = 42,
+    PFS_KEY_TAB = 43, PFS_KEY_SPACE = 44, PFS_KEY_MINUS = 45,
+    PFS_KEY_EQUALS = 46, PFS_KEY_LEFTBRACKET = 47, PFS_KEY_RIGHTBRACKET = 48,
+    PFS_KEY_F1 = 58, PFS_KEY_F2, PFS_KEY_F3, PFS_KEY_F4, PFS_KEY_F5,
+    PFS_KEY_F6, PFS_KEY_F7, PFS_KEY_F8, PFS_KEY_F9, PFS_KEY_F10,
+    PFS_KEY_F11, PFS_KEY_F12,
+    PFS_KEY_RIGHT = 79, PFS_KEY_LEFT = 80, PFS_KEY_DOWN = 81, PFS_KEY_UP = 82,
+    PFS_KEY_COUNT = 512
+};
+
+int pfs_key_down(int scancode);
+int pfs_key_pressed(int scancode);
+
+/* ------------------------------------------------------------------ */
+/* Images                                                              */
+/* ------------------------------------------------------------------ */
+
+typedef struct pfs_image pfs_image;   /* opaque GPU texture */
+
+enum {
+    PFS_IMAGE_REPEAT = 1 << 0,  /* wrap (for tiling background layers) */
+    PFS_IMAGE_SMOOTH = 1 << 1   /* bilinear filtering (default: crisp) */
+};
+
+pfs_image *pfs_image_create(int w, int h, const uint8_t *rgba, int flags);
+/* Decode a PNG / BMP / TGA file or in-memory file image. */
+pfs_image *pfs_image_load(const char *path, int flags);
+pfs_image *pfs_image_load_memory(const void *data, size_t size, int flags);
+void       pfs_image_free(pfs_image *img);
+int        pfs_image_width(const pfs_image *img);
+int        pfs_image_height(const pfs_image *img);
+
+/* Canvas: a CPU-side RGBA buffer for building images in code (procedural
+ * art, pixel art from strings) before uploading with pfs_canvas_to_image.
+ * File / asset-pack loading will sit alongside this later. */
+typedef struct pfs_canvas {
+    int w, h;
+    uint8_t *px;   /* w*h*4 bytes, RGBA, row-major, top row first */
+} pfs_canvas;
+
+/* Palette entry for pixel art: a character and the colour it stands for.
+ * Characters not in the palette (and ' ' or '.') are transparent. */
+typedef struct pfs_palette_entry {
+    char     ch;
+    uint32_t rgb;     /* 0xRRGGBB */
+    uint8_t  alpha;   /* 0..255; 0 is treated as 255 for convenience */
+} pfs_palette_entry;
+
+pfs_canvas *pfs_canvas_new(int w, int h);
+void        pfs_canvas_free(pfs_canvas *c);
+void        pfs_canvas_set(pfs_canvas *c, int x, int y, uint32_t rgb, uint8_t a);
+void        pfs_canvas_fill(pfs_canvas *c, int x, int y, int w, int h,
+                            uint32_t rgb, uint8_t a);
+/* Draw pixel art. rows is an array of `count` strings, one per row. */
+void        pfs_canvas_art(pfs_canvas *c, int x, int y,
+                           const char *const *rows, int count,
+                           const pfs_palette_entry *pal, int pal_count);
+pfs_image  *pfs_canvas_to_image(const pfs_canvas *c, int flags);
+
+/* ------------------------------------------------------------------ */
+/* Frames, sprites and layers                                          */
+/* ------------------------------------------------------------------ */
+
+/* A rectangle on an image plus the hotspot (pivot) inside that rectangle.
+ * When drawn, the frame's hotspot is placed at the sprite's position. */
+typedef struct pfs_frame {
+    pfs_image *image;
+    int x, y, w, h;     /* source rectangle on the image   */
+    int hot_x, hot_y;   /* hotspot relative to the rect     */
+} pfs_frame;
+
+typedef struct pfs_rect { float x, y, w, h; } pfs_rect;
+
+typedef struct pfs_layer pfs_layer;
+
+typedef struct pfs_sprite {
+    /* Placement */
+    float x, y;            /* position of the hotspot on the playfield
+                              (screen pixels for UI layers)            */
+    int   width, height;   /* logical size: the collision box          */
+    int   hot_x, hot_y;    /* hotspot within the collision box         */
+
+    /* Appearance */
+    const pfs_frame *frames;  /* frame table (not owned)               */
+    int   frame_count;
+    int   frame;              /* current frame index                   */
+    int   visible;
+    int   flip_x, flip_y;
+    float alpha;              /* 0..1 multiplied into texture alpha    */
+    uint32_t tint;            /* 0xRRGGBB multiplied into colour       */
+    float scale;              /* 1 = native size                       */
+
+    /* Simple animation: cycles frames [anim_first, anim_first+anim_count)
+     * at anim_fps. anim_fps <= 0 disables (set .frame yourself). */
+    int   anim_first, anim_count;
+    float anim_fps, anim_time;
+
+    void *user;               /* free for game use                     */
+    pfs_layer *layer;         /* owning layer (read only)              */
+} pfs_sprite;
+
+typedef enum pfs_layer_kind {
+    PFS_LAYER_BACKGROUND,   /* one image, offset + parallax, lit        */
+    PFS_LAYER_SPRITES,      /* list of sprites in world space, lit      */
+    PFS_LAYER_EFFECT,       /* like background, drawn after lighting    */
+    PFS_LAYER_UI            /* sprites in screen space, unlit, on top   */
+} pfs_layer_kind;
+
+enum {
+    PFS_REPEAT_X = 1 << 0,
+    PFS_REPEAT_Y = 1 << 1,
+    PFS_SORT_Y   = 1 << 2   /* sprite layer: draw lower-on-screen last */
+};
+
+struct pfs_layer {
+    pfs_layer_kind kind;
+    int   z;               /* draw order within its group; higher = nearer */
+    int   visible;
+    float alpha;           /* 0..1 whole-layer opacity                    */
+    uint32_t tint;         /* 0xRRGGBB                                    */
+    int   flags;           /* PFS_REPEAT_X/Y, PFS_SORT_Y                  */
+
+    /* Background / effect layers */
+    pfs_image *image;
+    float offset_x, offset_y;  /* where the image's top-left sits        */
+    float scroll_x, scroll_y;  /* parallax: 1 = locked to world,
+                                  0 = locked to screen, 0.5 = half speed */
+
+    /* Sprite / UI layers (managed via pfs_sprite_new/free) */
+    pfs_sprite **sprites;
+    int sprite_count, sprite_cap;
+};
+
+pfs_layer *pfs_layer_background(int z, pfs_image *img, int flags);
+pfs_layer *pfs_layer_effect(int z, pfs_image *img, int flags);
+pfs_layer *pfs_layer_sprites(int z, int flags);
+pfs_layer *pfs_layer_ui(int z);
+void       pfs_layer_free(pfs_layer *layer);
+
+/* Create a sprite on a sprite/UI layer. Size/hotspot default to frame 0. */
+pfs_sprite *pfs_sprite_new(pfs_layer *layer, const pfs_frame *frames, int count);
+void        pfs_sprite_free(pfs_sprite *s);
+void        pfs_sprite_play(pfs_sprite *s, int first, int count, float fps);
+pfs_rect    pfs_sprite_box(const pfs_sprite *s);   /* collision box */
+int         pfs_sprite_overlap(const pfs_sprite *a, const pfs_sprite *b);
+
+/* ------------------------------------------------------------------ */
+/* Camera                                                              */
+/* ------------------------------------------------------------------ */
+
+typedef struct pfs_camera {
+    float x, y;      /* world point shown at the centre of the screen  */
+    float zoom;      /* 1 = 1 world pixel per virtual pixel            */
+    float roll;      /* rotation about the view axis (radians)         */
+    float spin;      /* rotation about the vertical axis (radians) —
+                        reserved for the camera-spin effect            */
+    /* Optional clamp: if bounds_w > 0 the view is kept inside it.     */
+    float bounds_x, bounds_y, bounds_w, bounds_h;
+} pfs_camera;
+
+pfs_camera *pfs_camera_get(void);
+
+/* ------------------------------------------------------------------ */
+/* Lighting                                                            */
+/* ------------------------------------------------------------------ */
+
+#define PFS_MAX_LIGHTS 32
+
+typedef struct pfs_light {
+    float x, y;          /* world position (lights shine straight down) */
+    uint32_t color;      /* 0xRRGGBB                                    */
+    float intensity;     /* brightness multiplier, ~0..2                */
+    float radius;        /* falloff distance in world pixels            */
+    int   enabled;
+} pfs_light;
+
+/* Ambient light applied to lit layers (background + sprites).
+ * color 0xFFFFFF with level 1 = fully lit, i.e. lighting has no effect. */
+void       pfs_set_ambient(uint32_t color, float level);
+pfs_light *pfs_light_add(float x, float y, uint32_t color, float intensity, float radius);
+void       pfs_light_free(pfs_light *l);
+
+/* ------------------------------------------------------------------ */
+/* Screen effects                                                      */
+/* ------------------------------------------------------------------ */
+
+void pfs_fx_flash(uint32_t color, float strength, float seconds);
+void pfs_fx_shake(float pixels, float seconds);
+
+/* ------------------------------------------------------------------ */
+/* Debug text                                                          */
+/* ------------------------------------------------------------------ */
+
+/* Draw text with the engine's built-in monospace font, in *window* pixels
+ * (crisp, unaffected by camera, effects or lighting). Queued for this
+ * frame only - call every frame you want it shown. Glyph cell is 8x16
+ * before scaling; scale <= 0 picks one that suits the window size. */
+void pfs_debug_text(float x, float y, uint32_t color, float scale, const char *fmt, ...)
+#if defined(__GNUC__)
+    __attribute__((format(printf, 5, 6)))
+#endif
+    ;
+
+/* Save the next presented frame to a binary PPM file (for tests/docs). */
+void pfs_screenshot(const char *path);
+
+/* ------------------------------------------------------------------ */
+/* Music                                                               */
+/* ------------------------------------------------------------------ */
+
+/* One music track plays at a time, at normal speed, streamed (OGG Vorbis
+ * is decoded on the fly; WAV is held as PCM). If no audio device is
+ * available the calls still work but are silent. */
+typedef struct pfs_music pfs_music;
+
+pfs_music *pfs_music_load(const char *path);          /* .ogg or .wav   */
+/* From a file image in memory. The data must outlive the track unless
+ * copy is non-zero. Packs use this with copy = 0. */
+pfs_music *pfs_music_load_memory(const void *data, size_t size, int copy);
+void       pfs_music_free(pfs_music *m);              /* stops it first */
+
+void   pfs_music_play(pfs_music *m, int loop);  /* replaces current track,
+                                                   starts from the top   */
+void   pfs_music_stop(void);
+int    pfs_music_playing(void);                 /* 1 while a track plays */
+pfs_music *pfs_music_current(void);
+
+void   pfs_music_set_volume(float volume);      /* 0..1 (default 1)      */
+float  pfs_music_volume(void);
+
+/* Where we are in the current track (wraps when looping). Position is
+ * what the mixer has handed to the sound device. */
+double   pfs_music_position(void);              /* seconds               */
+uint64_t pfs_music_position_samples(void);      /* sample frames at the
+                                                   track's own rate      */
+double   pfs_music_length(const pfs_music *m);  /* seconds (NULL = current) */
+int      pfs_music_sample_rate(const pfs_music *m); /* Hz (NULL = current) */
+
+/* Loudness of the track's own waveform (peak, 0..1) over the most recent
+ * mix block - independent of the volume setting. Basis for the
+ * "volume threshold triggers screen effects" feature. */
+float  pfs_music_level(void);
+
+/* ------------------------------------------------------------------ */
+/* Asset packs                                                         */
+/* ------------------------------------------------------------------ */
+
+/* A pack is one file built by tools/pfs_pack from a manifest. It holds
+ * images, frame sets, music, sounds and raw data, looked up by name.
+ * Loading uploads all images; music streams straight from pack memory.
+ * Everything handed out stays owned by the pack until pfs_pack_free. */
+typedef struct pfs_pack pfs_pack;
+
+pfs_pack        *pfs_pack_load(const char *path);
+void             pfs_pack_free(pfs_pack *p);
+pfs_image       *pfs_pack_image(pfs_pack *p, const char *name);
+const pfs_frame *pfs_pack_frames(pfs_pack *p, const char *name, int *count);
+pfs_music       *pfs_pack_music(pfs_pack *p, const char *name);
+/* Raw bytes of a "sound" or "data" entry (sound playback comes later). */
+const void      *pfs_pack_sound(pfs_pack *p, const char *name, size_t *size);
+const void      *pfs_pack_data(pfs_pack *p, const char *name, size_t *size);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
