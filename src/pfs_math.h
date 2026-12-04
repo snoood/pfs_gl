@@ -62,6 +62,15 @@ static inline mat4 mat4_rot_z(float a)
     return o;
 }
 
+static inline mat4 mat4_rot_x(float a)
+{
+    mat4 o = mat4_identity();
+    float c = cosf(a), s = sinf(a);
+    o.m[5] = c;  o.m[6] = s;
+    o.m[9] = -s; o.m[10] = c;
+    return o;
+}
+
 static inline mat4 mat4_rot_y(float a)
 {
     mat4 o = mat4_identity();

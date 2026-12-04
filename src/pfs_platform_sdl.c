@@ -61,6 +61,7 @@ int plat_init(const pfs_config *cfg)
     }
     if (pfs_gl_load(get_proc) != 0) return -1;
     SDL_GL_SetSwapInterval(cfg->vsync ? 1 : 0);
+    if (cfg->fullscreen) plat_set_fullscreen(1);
 
     s_freq = SDL_GetPerformanceFrequency();
     open_first_pad();
@@ -129,6 +130,24 @@ void plat_poll(void)
 void plat_swap(void) { SDL_GL_SwapWindow(s_window); }
 
 void plat_drawable_size(int *w, int *h) { SDL_GL_GetDrawableSize(s_window, w, h); }
+
+/* Borderless "desktop" full screen: no video mode change. SDL remembers
+ * the windowed size and position and restores them on the way back. */
+int plat_set_fullscreen(int on)
+{
+    if (!s_window) return -1;
+    if (SDL_SetWindowFullscreen(s_window, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0) {
+        fprintf(stderr, "pfs: full screen %s failed: %s\n", on ? "on" : "off", SDL_GetError());
+        return -1;
+    }
+    SDL_ShowCursor(on ? SDL_DISABLE : SDL_ENABLE);
+    return 0;
+}
+
+int plat_fullscreen(void)
+{
+    return s_window && (SDL_GetWindowFlags(s_window) & SDL_WINDOW_FULLSCREEN) != 0;
+}
 
 double plat_time(void) { return (double)SDL_GetPerformanceCounter() / (double)s_freq; }
 

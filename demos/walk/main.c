@@ -14,9 +14,12 @@
  * Controls: arrows/WASD/d-pad move, X/K/B-button run, Q/E zoom,
  *           N or Start cycles day/dusk/night, Space shake, F flash,
  *           M music on/off, [ ] music volume, R reset gems,
- *           F1 toggle help, Esc quit.
+ *           C swinging 3D view (camera look_at), P perspective on/off,
+ *           F11 or Alt+Enter full screen, F1 toggle help, Esc quit.
  * Options:  --auto (character wanders by itself), --tod 0|1|2 (day, dusk,
- *           night), --zoom Z (start zoom), --pack FILE, --no-music.
+ *           night), --zoom Z (start zoom), --pack FILE, --no-music,
+ *           --tilt (start in the swinging 3D view), --persp (start in
+ *           perspective), --fullscreen.
  *           Used for automated screenshots.
  */
 #include <math.h>
@@ -39,7 +42,7 @@ typedef struct {
 
 typedef struct {
     /* options */
-    int auto_walk, start_tod, no_music;
+    int auto_walk, start_tod, no_music, start_tilt, start_persp, fullscreen;
     float start_zoom;
     const char *pack_path;
     /* assets (owned by the pack) */
@@ -60,6 +63,8 @@ typedef struct {
     float light_scale; /* point lights matter less in daylight */
     int show_help;
     float target_zoom;
+    int tilt;          /* C: swinging 3D view of the hero (look_at demo) */
+    float tilt_time;
 } demo;
 
 static uint32_t rng_state = 0x1234567u;
@@ -220,6 +225,9 @@ static void demo_update(void *user, float dt)
 
     if (pfs_key_pressed(PFS_KEY_ESCAPE)) pfs_quit();
     if (pfs_key_pressed(PFS_KEY_F1)) d->show_help = !d->show_help;
+    if (pfs_key_pressed(PFS_KEY_F11) ||
+        (pfs_key_pressed(PFS_KEY_RETURN) && (pfs_key_down(PFS_KEY_LALT) || pfs_key_down(PFS_KEY_RALT))))
+        pfs_toggle_fullscreen();
     if (pfs_key_pressed(PFS_KEY_N) || pfs_button_pressed(PFS_BTN_START)) {
         d->time_of_day = (d->time_of_day + 1) % 3;
         apply_time_of_day(d);
@@ -233,6 +241,20 @@ static void demo_update(void *user, float dt)
     if (d->target_zoom > 3.375f) d->target_zoom = 3.375f;
 
     /* --- music controls */
+    if (pfs_key_pressed(PFS_KEY_C) || (d->start_tilt && !d->tilt && pfs_frame_count() < 2)) {
+        pfs_camera *c = pfs_camera_get();
+        d->tilt = !d->tilt;
+        d->tilt_time = 0;
+        if (d->tilt) {
+            c->bounds_w = 0;              /* bounds are for 2D scrolling */
+        } else {
+            pfs_camera_reset_view();      /* straight-on again */
+            c->bounds_w = WORLD_W;
+        }
+    }
+    if (pfs_key_pressed(PFS_KEY_P) || (d->start_persp && pfs_frame_count() < 2 &&
+                                       pfs_camera_get()->projection != PFS_PERSPECTIVE))
+        pfs_camera_toggle_projection();
     if (pfs_key_pressed(PFS_KEY_M)) {
         if (pfs_music_playing()) pfs_music_stop();
         else pfs_music_play(d->theme, 1);
@@ -299,17 +321,29 @@ static void demo_update(void *user, float dt)
 
     /* --- camera follow (smoothed) and zoom */
     pfs_camera *cam = pfs_camera_get();
-    cam->x += (p->x - cam->x) * 0.12f;
-    cam->y += (p->y - 8 - cam->y) * 0.12f;
     cam->zoom += (d->target_zoom - cam->zoom) * 0.15f;
+    if (d->tilt) {
+        /* Swing the camera's position side to side on an arc above the
+         * hero, below and in front of them, and keep looking at them. */
+        d->tilt_time += dt;
+        float a = 0.7f * sinf(d->tilt_time * 0.8f);       /* +-40 degrees */
+        cam->x = p->x + 800.0f * sinf(a);
+        cam->y = p->y + 700.0f;
+        cam->z = 800.0f * cosf(a) + d->objects->z * PFS_LAYER_DEPTH;
+        pfs_camera_look_at(p->x, p->y - 8, d->objects->z * PFS_LAYER_DEPTH);
+    } else {
+        cam->x += (p->x - cam->x) * 0.12f;
+        cam->y += (p->y - 8 - cam->y) * 0.12f;
+    }
 
     /* --- clouds drift */
     d->clouds->offset_x += 6.0f * dt;
     d->clouds->offset_y += 2.0f * dt;
 
     /* --- debug overlay (window pixels) */
-    pfs_debug_text(8, 8 + 16 * 4, 0xffffff, 0, "FPS %.0f  gems %d/%d  zoom %.2f",
-                   pfs_fps(), d->gems_taken, NUM_GEMS, cam->zoom);
+    pfs_debug_text(8, 8 + 16 * 4, 0xffffff, 0, "FPS %.0f  gems %d/%d  zoom %.2f  %s",
+                   pfs_fps(), d->gems_taken, NUM_GEMS, cam->zoom,
+                   cam->projection == PFS_PERSPECTIVE ? "perspective" : "orthographic");
     if (pfs_music_playing()) {
         double pos = pfs_music_position();
         int bars = (int)(pfs_music_level() * 20 + 0.5f);
@@ -327,9 +361,10 @@ static void demo_update(void *user, float dt)
     if (d->show_help) {
         int ww, wh;
         pfs_window_size(&ww, &wh);
-        pfs_debug_text(8, wh - 8 - 16 * 2, 0xd0d0d0, 0,
+        pfs_debug_text(8, wh - 8 - 16 * 3, 0xd0d0d0, 0,
                        "move: arrows/WASD  run: X  zoom: Q/E  light: N  shake: Space  flash: F\n"
-                       "music: M  volume: [ ]  reset: R  help: F1  quit: Esc");
+                       "music: M  volume: [ ]  3D view: C  perspective: P  reset: R\n"
+                       "full screen: F11 or Alt+Enter  help: F1  quit: Esc");
     }
 }
 
@@ -340,6 +375,9 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--auto")) d.auto_walk = 1;
         else if (!strcmp(argv[i], "--no-music")) d.no_music = 1;
+        else if (!strcmp(argv[i], "--tilt")) d.start_tilt = 1;
+        else if (!strcmp(argv[i], "--persp")) d.start_persp = 1;
+        else if (!strcmp(argv[i], "--fullscreen")) d.fullscreen = 1;
         else if (!strcmp(argv[i], "--tod") && i + 1 < argc) d.start_tod = atoi(argv[++i]) % 3;
         else if (!strcmp(argv[i], "--zoom") && i + 1 < argc) d.start_zoom = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--pack") && i + 1 < argc) d.pack_path = argv[++i];
@@ -348,6 +386,7 @@ int main(int argc, char **argv)
     pfs_config cfg = pfs_default_config();
     cfg.title = "pfs_gl - walk demo";
     cfg.clear_color = 0x1a1c2c;
+    cfg.fullscreen = d.fullscreen;
 
     pfs_callbacks cb = { demo_init, demo_update, NULL };
     return pfs_run(&cfg, &cb, &d);

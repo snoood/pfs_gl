@@ -121,7 +121,8 @@ src/pfs_platform_sdl.c   SDL platform layer: window, GL context, events,
 src/pfs_audio_sdl.c      SDL audio device + music player (mixer callback)
 src/pfs_gl.h / .c        tiny built-in OpenGL 3.3 function loader
 src/pfs_render.c         render pipeline, batched quad renderer, shader
-src/pfs_scene.c          layers, sprites, animation, camera, lights
+src/pfs_scene.c          layers, sprites, animation, camera clamp, lights
+src/pfs_camera.c         camera matrices (ortho/perspective), look_at, reset_view, project
 src/pfs_image.c          GPU images (create / load PNG, BMP, TGA), canvas
 src/pfs_pack.c           loading .pfs asset packs
 src/pfs_pack_format.h    the pack file layout (shared with the packer)
@@ -179,6 +180,39 @@ int main(void)
 3. **Clean exit** – when `pfs_quit()` is called or the window is closed:
    your `shutdown()`, then every layer, sprite, pack, music track, image
    and GL object is freed, and the audio device and window are closed.
+
+### Window and full screen
+
+The window opens at `virtual size × window_scale` (960×720 by default)
+and can be resized freely. The game is always drawn at the virtual
+resolution and scaled by the largest whole number that fits, centred
+with black bars, so pixels stay crisp.
+
+Full screen is *borderless desktop* full screen: the window covers its
+monitor at the desktop's resolution. There's no video mode change, so
+switching is instant and doesn't upset other windows or the monitor. On a
+1920×1080 screen a 320×240 game is drawn at ×4 (1280×960) with bars
+around it. The mouse cursor is hidden while full screen, and switching
+back restores the previous window size and position.
+
+```c
+cfg.fullscreen = 1;            /* start full screen (default 0)            */
+pfs_toggle_fullscreen();       /* flip; returns the new state (1 = full)    */
+pfs_set_fullscreen(0);         /* set; returns 0, or -1 if it failed        */
+if (pfs_fullscreen()) ...      /* query                                     */
+```
+
+The engine binds no key for it, so the game chooses. The walk demo uses
+**F11** and **Alt+Enter**:
+
+```c
+if (pfs_key_pressed(PFS_KEY_F11) ||
+    (pfs_key_pressed(PFS_KEY_RETURN) && (pfs_key_down(PFS_KEY_LALT) || pfs_key_down(PFS_KEY_RALT))))
+    pfs_toggle_fullscreen();
+```
+
+`pfs_window_size()` returns the drawable size in pixels, full screen or
+not.
 
 ### Timing
 
@@ -328,10 +362,89 @@ cam->zoom = 2.0f;                         /* 2x magnification */
 cam->bounds_w = WORLD_W; cam->bounds_h = WORLD_H;   /* optional clamp */
 ```
 
-`roll` rotates around the view axis. `spin` rotates around the vertical
-axis and is reserved for the camera-spin effect; the matrix already
-supports it (see §9). The camera position is snapped to the pixel grid at
-the current zoom so pixel art doesn't shimmer while scrolling.
+The camera position is snapped to the pixel grid at the current zoom so
+pixel art doesn't shimmer while scrolling.
+
+#### Camera in 3D: position, pitch, yaw, roll
+
+The camera sits at `(x, y, z)`. With `pitch = yaw = roll = 0` (the
+default) it looks straight down the z axis and `(x, y)` is the world
+point at the screen centre. The default `z` is `PFS_CAMERA_Z` (1024). A
+layer lies on the world plane `z = layer->z * PFS_LAYER_DEPTH` (16 units
+per step, higher = nearer).
+
+It has two projection modes, set with `cam->projection` or flipped with
+`pfs_camera_toggle_projection()` (returns the new mode):
+
+* **`PFS_ORTHOGRAPHIC`** (default): no perspective, the flat 2D look.
+  `z` changes nothing on screen. It only matters once the camera turns:
+  it's the pivot for pitch and yaw, and where `pfs_camera_look_at()`
+  looks from.
+* **`PFS_PERSPECTIVE`**: nearer things look bigger. `z` is now a real
+  distance, so moving the camera closer makes everything bigger, and a
+  tilted view shrinks towards the horizon. The default field of view
+  (`cam->fov = 0`, about 13°) is chosen so that from the default height
+  the z = 0 plane looks exactly as it does orthographically. Switching
+  mode in a straight-on view therefore barely changes the picture, except
+  that higher layers (clouds, say) look slightly bigger and scroll
+  slightly faster: free parallax. Set `cam->fov` (vertical, in radians)
+  for a wider or narrower lens. `zoom` still works; in perspective it
+  narrows the lens rather than moving the camera. Anything at or behind
+  the camera isn't drawn.
+
+| Field | Rotation | Positive means |
+|---|---|---|
+| `yaw` | about the vertical (y) axis | view turns towards +x (right) |
+| `pitch` | about the horizontal (x) axis | view tilts towards −y (up the screen) |
+| `roll` | about the view axis | picture rotates clockwise |
+
+Angles are in radians. The three helpers:
+
+```c
+/* Turn the camera (pitch + yaw) to look at a world point from where it
+ * is; the point then sits at the screen centre. Position, zoom and roll
+ * stay as they are. Returns -1 if the point is the camera's position. */
+pfs_camera_look_at(hero->x, hero->y, layer->z * PFS_LAYER_DEPTH);
+
+/* Back to straight-on: pitch = yaw = roll = 0, z = PFS_CAMERA_Z.
+ * x, y, zoom, projection, fov and bounds are kept. */
+pfs_camera_reset_view();
+
+/* Orthographic <-> perspective. */
+pfs_camera_toggle_projection();
+
+/* Where a world point lands on the virtual screen (pixels from the
+ * top-left), e.g. to put a UI marker over a sprite. Returns -1 if the
+ * point is behind a perspective camera (not on screen). */
+float sx, sy;
+if (pfs_camera_project(hero->x, hero->y, layer->z * PFS_LAYER_DEPTH, &sx, &sy) == 0)
+    marker->x = sx, marker->y = sy;
+```
+
+For example, to swing the camera around a sprite, move the camera on an
+arc around it and look at it every frame. This is what the walk demo's
+**C** key does (**P** toggles perspective):
+
+```c
+float a = 0.7f * sinf(t);                  /* swing ±40° */
+cam->x = hero->x + 800 * sinf(a);
+cam->y = hero->y + 700;                    /* below the hero = looking up the map */
+cam->z = 800 * cosf(a) + plane_z;          /* ~1100 away: about 1:1 in perspective */
+pfs_camera_look_at(hero->x, hero->y, plane_z);
+```
+
+Things to know:
+
+* Camera **bounds** clamp `x`/`y`, which assumes the straight-on view.
+  Set `bounds_w = 0` while moving the camera around in 3D.
+* Layers are flat planes, so tilted views show sprites foreshortened
+  along with the ground (they're not turned to face the camera).
+* Past 90° of yaw or pitch you're looking at the planes from behind. The
+  engine doesn't yet reverse the draw order or mirror sprites for that
+  (see DEVELOPMENT_NOTES roadmap).
+* Background and effect layers are drawn over the whole area of their
+  plane the screen covers, however the camera is turned. Parallax
+  (`scroll_x/y`) is measured from the point seen at the screen centre.
 
 ### Lighting
 
@@ -365,8 +478,9 @@ frames together on sheets keeps the number of draw calls low.
 
 1. **Virtual screen** – bind the off-screen framebuffer (virtual
    resolution), clear to `clear_color`.
-2. **World pass (lit)** – camera matrix = orthographic projection × zoom ×
-   roll × spin × translate(−camera). Draw background and sprite layers in
+2. **World pass (lit)** – camera matrix = projection (orthographic or
+   perspective, with zoom) × roll × pitch × yaw × translate(−camera
+   position) (`camera_matrix()` in `pfs_camera.c`). Draw background and sprite layers in
    z order. Lighting is applied per pixel in this pass ("apply lighting"
    in the brief).
 3. **Effect layers** – same camera, lighting off.
@@ -378,8 +492,8 @@ frames together on sheets keeps the number of draw calls low.
 6. **Screenshot** (if requested) and **swap**.
 
 Each layer also has a 3D depth (`z × 16` world units). With the camera
-facing straight on, that changes nothing visually, but it's in place for
-the 2.5D effects: tilting or spinning the camera will separate the planes.
+facing straight on, that changes nothing visually, but once the camera is
+turned (pitch/yaw) the planes separate, giving the 2.5D look.
 
 ---
 

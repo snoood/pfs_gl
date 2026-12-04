@@ -8,7 +8,6 @@
 #include "pfs/pfs.h"
 #include "pfs_gl.h"
 
-#define PFS_LAYER_DEPTH 16.0f  /* world units between consecutive z planes */
 
 struct pfs_image {
     GLuint tex;
@@ -64,6 +63,8 @@ void   plat_shutdown(void);
 void   plat_poll(void);        /* pump events, update G.keys / G.btn */
 void   plat_swap(void);
 void   plat_drawable_size(int *w, int *h);
+int    plat_set_fullscreen(int on);   /* 0 ok, -1 failed */
+int    plat_fullscreen(void);
 double plat_time(void);
 void   plat_sleep(double seconds);
 /* Read a whole file into malloc'd memory (caller frees). NULL on error. */
@@ -82,6 +83,15 @@ void render_frame(void);
 /* scene (pfs_scene.c) */
 void scene_init(void);
 void scene_tick(float dt);     /* animations, camera clamp */
+
+/* pfs_camera.c. camera_matrix: world -> clip space for the current
+ * camera (projection x view, x/y snapped to the pixel grid).
+ * camera_plane_point: the world x/y on plane z = pz seen at
+ * virtual-screen offset (sx, sy) from the screen centre; returns 0 if
+ * that ray never meets the plane (edge-on, or the plane is behind). */
+#include "pfs_math.h"
+mat4 camera_matrix(void);
+int  camera_plane_point(float sx, float sy, float pz, float *wx, float *wy);
 void scene_shutdown(void);
 
 /* effects (pfs_fx.c) */

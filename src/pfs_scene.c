@@ -9,6 +9,7 @@ void scene_init(void)
     G.camera.zoom = 1.0f;
     G.camera.x = G.cfg.virtual_width * 0.5f;
     G.camera.y = G.cfg.virtual_height * 0.5f;
+    G.camera.z = PFS_CAMERA_Z;
     G.ambient[0] = G.ambient[1] = G.ambient[2] = 1.0f;
 }
 
@@ -149,7 +150,6 @@ int pfs_sprite_overlap(const pfs_sprite *a, const pfs_sprite *b)
 
 /* ---------------------------------------------------------- camera/light */
 
-pfs_camera *pfs_camera_get(void) { return &G.camera; }
 
 void pfs_set_ambient(uint32_t color, float level)
 {

@@ -232,15 +232,48 @@ static void layer_rgba(const pfs_layer *l, float out[4])
     out[3] = l->alpha;
 }
 
+/* The part of plane z = pz the screen covers: the corner rays meet it
+ * in a quadrilateral; return its bounding box (capped when the plane is
+ * seen nearly edge-on) and the point seen at the screen centre. */
+#define VIEW_LIMIT 32768.0f
+static void view_rect(float pz, float *x0, float *y0, float *x1, float *y1, float *fx, float *fy)
+{
+    const pfs_camera *c = &G.camera;
+    float hw = R.vw * 0.5f, hh = R.vh * 0.5f;
+    if (!camera_plane_point(0, 0, pz, fx, fy)) { *fx = c->x; *fy = c->y; }
+    float lx = *fx - VIEW_LIMIT, ly = *fy - VIEW_LIMIT, ux = *fx + VIEW_LIMIT, uy = *fy + VIEW_LIMIT;
+    *x0 = ux; *y0 = uy; *x1 = lx; *y1 = ly;
+    static const float cs[4][2] = { {-1, -1}, {1, -1}, {1, 1}, {-1, 1} };
+    for (int i = 0; i < 4; i++) {
+        float wx, wy;
+        if (!camera_plane_point(cs[i][0] * hw, cs[i][1] * hh, pz, &wx, &wy)) {
+            *x0 = lx; *y0 = ly; *x1 = ux; *y1 = uy;
+            return;
+        }
+        if (wx < *x0) *x0 = wx;
+        if (wx > *x1) *x1 = wx;
+        if (wy < *y0) *y0 = wy;
+        if (wy > *y1) *y1 = wy;
+    }
+    if (*x0 < lx) *x0 = lx;
+    if (*y0 < ly) *y0 = ly;
+    if (*x1 > ux) *x1 = ux;
+    if (*y1 > uy) *y1 = uy;
+}
+
 /* Background / effect layer. Parallax maths: a layer pixel L appears at
  * world position P = L + offset + camTL * (1 - scroll), where camTL is the
- * top-left of the (unzoomed) view. scroll 1 = fixed in the world. */
-static void draw_image_layer(const pfs_layer *l, float vx0, float vy0, float vx1, float vy1)
+ * top-left of the (unzoomed) view around the point seen at the screen
+ * centre (the camera's x, y when it looks straight on). scroll 1 = fixed
+ * in the world. */
+static void draw_image_layer(const pfs_layer *l)
 {
     if (!l->image) return;
-    const pfs_camera *c = &G.camera;
+    float pz = l->z * PFS_LAYER_DEPTH;
+    float vx0, vy0, vx1, vy1, fx, fy;
+    view_rect(pz, &vx0, &vy0, &vx1, &vy1, &fx, &fy);
     float iw = (float)l->image->w, ih = (float)l->image->h;
-    float tlx = c->x - R.vw * 0.5f, tly = c->y - R.vh * 0.5f;
+    float tlx = fx - R.vw * 0.5f, tly = fy - R.vh * 0.5f;
     float sx = l->offset_x + tlx * (1.0f - l->scroll_x);
     float sy = l->offset_y + tly * (1.0f - l->scroll_y);
 
@@ -251,7 +284,7 @@ static void draw_image_layer(const pfs_layer *l, float vx0, float vy0, float vx1
 
     float rgba[4];
     layer_rgba(l, rgba);
-    quad(l->image->tex, x0, y0, x1, y1, l->z * PFS_LAYER_DEPTH,
+    quad(l->image->tex, x0, y0, x1, y1, pz,
          (x0 - sx) / iw, (y0 - sy) / ih, (x1 - sx) / iw, (y1 - sy) / ih, rgba);
 }
 
@@ -384,7 +417,6 @@ static void write_ppm(const char *path, int w, int h)
 
 void render_frame(void)
 {
-    const pfs_camera *cam = &G.camera;
     float clear[3];
     pfs_rgb(G.cfg.clear_color, clear);
 
@@ -401,35 +433,22 @@ void render_frame(void)
     glClearColor(clear[0], clear[1], clear[2], 1);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    /* Camera: snap to the pixel grid at the current zoom so pixel art
-     * does not shimmer while scrolling. */
-    float zoom = cam->zoom;
-    float cx = floorf(cam->x * zoom + 0.5f) / zoom, cy = floorf(cam->y * zoom + 0.5f) / zoom;
-    float hw = R.vw * 0.5f, hh = R.vh * 0.5f;
-    mat4 proj = mat4_ortho(-hw, hw, hh, -hh, -4096, 4096);
-    mat4 view = mat4_mul(mat4_scale(zoom, zoom, zoom),
-                mat4_mul(mat4_rot_z(cam->roll),
-                mat4_mul(mat4_rot_y(cam->spin), mat4_translate(-cx, -cy, 0))));
-    mat4 world = mat4_mul(proj, view);
-
-    /* visible world rectangle (generous when rotated) */
-    float ex = hw / zoom, ey = hh / zoom;
-    if (cam->roll != 0 || cam->spin != 0) { float r = sqrtf(ex * ex + ey * ey); ex = ey = r; }
-    float vx0 = cx - ex, vx1 = cx + ex, vy0 = cy - ey, vy1 = cy + ey;
+    /* Camera (orthographic or perspective; see pfs_camera.c) */
+    mat4 world = camera_matrix();
 
     /* 2. world pass: backgrounds + sprites, lit */
     set_mvp(&world, 1);
     upload_lights();
     int n = gather(is_world);
     for (int i = 0; i < n; i++) {
-        if (R.sorted[i]->kind == PFS_LAYER_BACKGROUND) draw_image_layer(R.sorted[i], vx0, vy0, vx1, vy1);
+        if (R.sorted[i]->kind == PFS_LAYER_BACKGROUND) draw_image_layer(R.sorted[i]);
         else draw_sprite_layer(R.sorted[i]);
     }
 
     /* 3. effect layers, unlit */
     set_mvp(&world, 0);
     n = gather(is_effect);
-    for (int i = 0; i < n; i++) draw_image_layer(R.sorted[i], vx0, vy0, vx1, vy1);
+    for (int i = 0; i < n; i++) draw_image_layer(R.sorted[i]);
 
     /* 4. UI layers, screen space */
     mat4 ui = mat4_ortho(0, (float)R.vw, (float)R.vh, 0, -4096, 4096);

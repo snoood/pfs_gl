@@ -35,6 +35,7 @@ pfs_config pfs_default_config(void)
     c.target_fps = 60;
     c.vsync = 1;
     c.clear_color = 0x000000;
+    c.fullscreen = 0;
     return c;
 }
 
@@ -43,6 +44,9 @@ double pfs_time(void) { return plat_time() - G.start_time; }
 uint64_t pfs_frame_count(void) { return G.frames; }
 float pfs_fps(void) { return G.fps; }
 void pfs_window_size(int *w, int *h) { plat_drawable_size(w, h); }
+int  pfs_set_fullscreen(int on)  { return plat_set_fullscreen(on); }
+int  pfs_fullscreen(void)        { return plat_fullscreen(); }
+int  pfs_toggle_fullscreen(void) { plat_set_fullscreen(!plat_fullscreen()); return plat_fullscreen(); }
 const char *pfs_base_path(void) { return plat_base_path(); }
 
 int pfs_button_down(pfs_button b)    { return b < PFS_BTN_COUNT && G.btn[b]; }

@@ -61,6 +61,7 @@ add_library(pfs STATIC
     src/pfs_gl.c
     src/pfs_render.c
     src/pfs_scene.c
+    src/pfs_camera.c
     src/pfs_image.c
     src/pfs_pack.c
     src/pfs_fx.c

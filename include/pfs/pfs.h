@@ -34,6 +34,7 @@ typedef struct pfs_config {
     int target_fps;      /* logic + frame rate, e.g. 60                 */
     int vsync;           /* 1 = request vsync                           */
     uint32_t clear_color;/* colour behind everything (0xRRGGBB)         */
+    int fullscreen;      /* 1 = start full screen (default 0)           */
 } pfs_config;
 
 typedef struct pfs_callbacks {
@@ -47,7 +48,8 @@ typedef struct pfs_callbacks {
     void (*shutdown)(void *user);
 } pfs_callbacks;
 
-/* Fill a config with sensible defaults (320x240 4:3 @ x3, 60 fps, vsync). */
+/* Fill a config with sensible defaults (320x240 4:3 @ x3, 60 fps, vsync,
+ * windowed). */
 pfs_config pfs_default_config(void);
 
 /* Initialise, run the main loop until pfs_quit() / window close, clean up.
@@ -59,6 +61,18 @@ double   pfs_time(void);        /* seconds since pfs_run started       */
 uint64_t pfs_frame_count(void); /* frames rendered so far              */
 float    pfs_fps(void);         /* measured frames per second          */
 void     pfs_window_size(int *w, int *h); /* drawable size in pixels  */
+
+/* Full screen is "borderless desktop" full screen: the window covers the
+ * monitor it's on at the desktop's own resolution (no video mode change,
+ * so switching is instant and safe). The game is still drawn at the
+ * virtual resolution and scaled by the largest whole number that fits,
+ * with black bars around it. The mouse cursor is hidden while full
+ * screen. Switching back restores the previous window size. The engine
+ * doesn't bind a key for this: e.g. call pfs_toggle_fullscreen() on F11
+ * or Alt+Enter. pfs_set_fullscreen returns 0, or -1 if it failed. */
+int      pfs_set_fullscreen(int on);
+int      pfs_fullscreen(void);           /* 1 if full screen now       */
+int      pfs_toggle_fullscreen(void);    /* returns the new state      */
 
 /* Directory containing the executable, with a trailing separator
  * ("" if unknown). Use it to find packs shipped next to the game. */
@@ -97,6 +111,8 @@ enum {
     PFS_KEY_F6, PFS_KEY_F7, PFS_KEY_F8, PFS_KEY_F9, PFS_KEY_F10,
     PFS_KEY_F11, PFS_KEY_F12,
     PFS_KEY_RIGHT = 79, PFS_KEY_LEFT = 80, PFS_KEY_DOWN = 81, PFS_KEY_UP = 82,
+    PFS_KEY_LCTRL = 224, PFS_KEY_LSHIFT = 225, PFS_KEY_LALT = 226,
+    PFS_KEY_RCTRL = 228, PFS_KEY_RSHIFT = 229, PFS_KEY_RALT = 230,
     PFS_KEY_COUNT = 512
 };
 
@@ -243,17 +259,75 @@ int         pfs_sprite_overlap(const pfs_sprite *a, const pfs_sprite *b);
 /* Camera                                                              */
 /* ------------------------------------------------------------------ */
 
+/* World units between consecutive layer z values: a layer with z = n
+ * lies on the world plane z = n * PFS_LAYER_DEPTH (higher = nearer). */
+#define PFS_LAYER_DEPTH 16.0f
+
+/* Default camera height above the z = 0 plane (see pfs_camera_reset_view). */
+#define PFS_CAMERA_Z 1024.0f
+
+/* Camera projection modes (pfs_camera.projection). */
+typedef enum pfs_projection {
+    PFS_ORTHOGRAPHIC = 0,   /* no perspective (default): flat 2D look  */
+    PFS_PERSPECTIVE  = 1    /* nearer things look bigger               */
+} pfs_projection;
+
+/* The camera sits at (x, y, z) and looks along its view direction. With
+ * pitch = yaw = roll = 0 it looks straight down the z axis and (x, y) is
+ * the world point at the centre of the screen.
+ *
+ * Orthographic: z changes nothing on screen; it is only the pivot for
+ * pitch/yaw and where pfs_camera_look_at() looks from.
+ * Perspective: z is the camera's real distance from the planes. The
+ * default field of view is chosen so that, from z = PFS_CAMERA_Z, the
+ * z = 0 plane looks exactly as it does orthographically (1:1 at zoom 1);
+ * planes with higher layer z are nearer, so look a little bigger and
+ * scroll a little faster (automatic parallax). Things at or behind the
+ * camera (z >= camera z when looking straight down) are not drawn.
+ *
+ * Angles are in radians:
+ *   yaw   > 0 turns the view towards +x (right)
+ *   pitch > 0 tilts the view towards -y (up the screen)
+ *   roll  > 0 rotates the picture clockwise                            */
 typedef struct pfs_camera {
-    float x, y;      /* world point shown at the centre of the screen  */
-    float zoom;      /* 1 = 1 world pixel per virtual pixel            */
-    float roll;      /* rotation about the view axis (radians)         */
-    float spin;      /* rotation about the vertical axis (radians) —
-                        reserved for the camera-spin effect            */
-    /* Optional clamp: if bounds_w > 0 the view is kept inside it.     */
+    float x, y, z;   /* camera position (world units)                  */
+    float zoom;      /* 1 = 1 world pixel per virtual pixel; in
+                        perspective it narrows the lens instead        */
+    float pitch;     /* rotation about the horizontal (x) axis         */
+    float yaw;       /* rotation about the vertical (y) axis           */
+    float roll;      /* rotation about the view axis                   */
+    pfs_projection projection;   /* PFS_ORTHOGRAPHIC (default) or
+                                    PFS_PERSPECTIVE                    */
+    float fov;       /* perspective only: vertical field of view in
+                        radians; 0 = default (see above, ~13 degrees)  */
+    /* Optional clamp: if bounds_w > 0, x/y are kept so the straight-on
+     * view stays inside it (meant for 2D scrolling; set bounds_w = 0
+     * while moving the camera around in 3D).                          */
     float bounds_x, bounds_y, bounds_w, bounds_h;
 } pfs_camera;
 
 pfs_camera *pfs_camera_get(void);
+
+/* Put pitch, yaw and roll back to 0 and z back to PFS_CAMERA_Z.
+ * x, y, zoom, projection, fov and bounds are left alone. */
+void pfs_camera_reset_view(void);
+
+/* Switch between orthographic and perspective; returns the new mode.
+ * (Same as setting pfs_camera_get()->projection yourself.) */
+pfs_projection pfs_camera_toggle_projection(void);
+
+/* Turn the camera (set pitch and yaw) so it looks at world point
+ * (x, y, z) from where it is now; that point then appears at the centre
+ * of the screen. Position, zoom and roll are unchanged. For a point on a
+ * layer use z = layer->z * PFS_LAYER_DEPTH. Returns 0, or -1 (and changes
+ * nothing) if the point is the camera's own position. */
+int  pfs_camera_look_at(float x, float y, float z);
+
+/* Where world point (x, y, z) appears on the virtual screen, in virtual
+ * pixels from the top-left (handy for putting UI over a sprite).
+ * Returns 0, or -1 if the point is at or behind a perspective camera
+ * (then it isn't on screen and the outputs are left unchanged). */
+int  pfs_camera_project(float x, float y, float z, float *screen_x, float *screen_y);
 
 /* ------------------------------------------------------------------ */
 /* Lighting                                                            */

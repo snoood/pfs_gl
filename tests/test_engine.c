@@ -62,6 +62,54 @@ static int init(void *u)
     }
     CHECK(pfs_pack_load("does-not-exist.pfs") == NULL, "missing pack file fails cleanly");
 
+    /* ---- camera helpers (virtual screen 320x240, camera starts centred) */
+    {
+        pfs_camera *c = pfs_camera_get();
+        float sx, sy;
+        CHECK(c->z == PFS_CAMERA_Z && c->pitch == 0 && c->yaw == 0 && c->roll == 0,
+              "camera starts straight-on at z %.0f", PFS_CAMERA_Z);
+        pfs_camera_project(170, 100, 0, &sx, &sy);
+        CHECK(fabsf(sx - 170) < 1e-3f && fabsf(sy - 100) < 1e-3f, "straight-on projection is 1:1 (%.2f, %.2f)", sx, sy);
+        pfs_camera_project(170, 100, -48, &sx, &sy);
+        CHECK(fabsf(sx - 170) < 1e-3f && fabsf(sy - 100) < 1e-3f, "straight-on: depth doesn't move points");
+
+        CHECK(pfs_camera_look_at(220, 80, 0) == 0, "look_at succeeds");
+        pfs_camera_project(220, 80, 0, &sx, &sy);
+        CHECK(fabsf(sx - 160) < 0.01f && fabsf(sy - 120) < 0.01f, "look_at target is at screen centre (%.3f, %.3f)", sx, sy);
+        CHECK(c->yaw > 0 && c->pitch > 0, "target right and up gives yaw > 0, pitch > 0");
+
+        c->x = 400; c->y = 300; c->z = 300; c->roll = 0.5f; c->zoom = 2;
+        pfs_camera_look_at(100, 50, 2 * PFS_LAYER_DEPTH);
+        pfs_camera_project(100, 50, 2 * PFS_LAYER_DEPTH, &sx, &sy);
+        CHECK(fabsf(sx - 160) < 0.01f && fabsf(sy - 120) < 0.01f,
+              "look_at from a moved, rolled, zoomed camera centres the target (%.3f, %.3f)", sx, sy);
+        CHECK(c->roll == 0.5f && c->x == 400 && c->zoom == 2, "look_at leaves position, roll and zoom alone");
+        CHECK(pfs_camera_look_at(400, 300, 300) == -1, "look_at own position fails");
+
+        pfs_camera_reset_view();
+        CHECK(c->pitch == 0 && c->yaw == 0 && c->roll == 0 && c->z == PFS_CAMERA_Z && c->x == 400 && c->zoom == 2,
+              "reset_view zeroes angles, restores z, keeps x and zoom");
+        c->x = 160; c->y = 120; c->zoom = 1;
+
+        /* perspective */
+        CHECK(pfs_camera_toggle_projection() == PFS_PERSPECTIVE && c->projection == PFS_PERSPECTIVE,
+              "toggle switches to perspective");
+        CHECK(pfs_camera_project(170, 100, 0, &sx, &sy) == 0 && fabsf(sx - 170) < 0.01f && fabsf(sy - 100) < 0.01f,
+              "perspective: z = 0 plane is 1:1 from the default height (%.3f, %.3f)", sx, sy);
+        float near_z = 2 * PFS_LAYER_DEPTH, expect = 160 + 10 * PFS_CAMERA_Z / (PFS_CAMERA_Z - near_z);
+        pfs_camera_project(170, 120, near_z, &sx, &sy);
+        CHECK(fabsf(sx - expect) < 0.01f, "perspective: nearer planes look bigger (%.3f, want %.3f)", sx, expect);
+        CHECK(pfs_camera_project(170, 120, PFS_CAMERA_Z + 10, &sx, &sy) == -1, "perspective: point behind the camera is off screen");
+        c->x = 400; c->y = 300; c->z = 300; c->roll = -0.3f; c->zoom = 1.5f;
+        pfs_camera_look_at(100, 50, near_z);
+        pfs_camera_project(100, 50, near_z, &sx, &sy);
+        CHECK(fabsf(sx - 160) < 0.01f && fabsf(sy - 120) < 0.01f,
+              "perspective: look_at centres the target (%.3f, %.3f)", sx, sy);
+        pfs_camera_reset_view();
+        c->x = 160; c->y = 120; c->zoom = 1;
+        CHECK(pfs_camera_toggle_projection() == PFS_ORTHOGRAPHIC, "toggle switches back to orthographic");
+    }
+
     /* ---- music */
     make_wav();
     tone = pfs_music_load_memory(wav, sizeof wav, 1);
