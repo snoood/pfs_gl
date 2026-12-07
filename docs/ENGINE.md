@@ -2,7 +2,9 @@
 
 How the engine is put together, how a frame gets to the screen, and how
 to write a game against it. This document tracks the code: if you change
-behaviour, update the matching section.
+behaviour, update the matching section. For a reference entry for every
+command (syntax, parameters, example), see `docs/MANUAL.md` (also
+`docs/MANUAL.pdf`).
 
 ![walk demo](images/walk_demo.png)
 
