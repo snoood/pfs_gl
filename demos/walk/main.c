@@ -39,6 +39,14 @@
 #define WORLD_H 400
 #define MAX_SOLIDS 128
 #define NUM_GEMS 12
+#define VIEW_W 320              /* the default virtual screen (pfs_default_config) */
+#define FONT_MAIN 0             /* font index of the demo's image font */
+
+/* font.png (made by make_art.py): glyph i of FONT_ORDER sits in cell
+ * (i % 16, i / 16) of a 12x11 grid; FONT_ART_W is each glyph's art width,
+ * drawn at 2x plus a 1-pixel shadow, so its width in the font is 2w + 2. */
+static const char FONT_ORDER[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!.,:/-?' ";
+static const char FONT_ART_W[] = "333333331333543333333353333233333333111133312";
 
 typedef struct {
     pfs_sprite *spr;
@@ -60,7 +68,7 @@ typedef struct {
     pfs_sound *chime, *boom;
     /* scene */
     pfs_layer *ground, *decals, *objects, *clouds, *ui;
-    pfs_sprite *player, *ui_gems[NUM_GEMS];
+    pfs_sprite *player, *ui_gems[NUM_GEMS], *panel;
     pfs_sprite *solids[MAX_SOLIDS];
     int solid_count;
     gem gems[NUM_GEMS];
@@ -215,6 +223,19 @@ static int demo_init(void *user)
         u->x = 8 + i * 10; u->y = 12;
         d->ui_gems[i] = u;
     }
+
+    /* Image font: one table entry per character, cut from font.png. */
+    {
+        pfs_image *fimg = pfs_pack_image(d->pack, "font");
+        pfs_glyph glyphs[sizeof FONT_ORDER];
+        int n = 0;
+        for (int i = 0; FONT_ORDER[i]; i++)
+            glyphs[n++] = (pfs_glyph){ FONT_ORDER[i], fimg, (i % 16) * 12, (i / 16) * 11,
+                                       2 * (FONT_ART_W[i] - '0') + 2 };
+        pfs_font_define(FONT_MAIN, 11, glyphs, n);
+    }
+    /* A UI image (top-left placement) behind the gem count, top right. */
+    d->panel = pfs_ui_image(d->ui, pfs_pack_image(d->pack, "panel"), VIEW_W - 88, 4);
 
     /* Player: collision box is the feet (10x5), hotspot bottom-centre. */
     d->player = pfs_sprite_new(d->objects, d->hero[0], 4);
@@ -405,6 +426,20 @@ static void demo_update(void *user, float dt)
     d->clouds->offset_x += 6.0f * dt;
     d->clouds->offset_y += 2.0f * dt;
 
+    /* --- image-font text on the UI layer (written every frame) */
+    {
+        char buf[32];
+        snprintf(buf, sizeof buf, "GEMS %d/%d", d->gems_taken, NUM_GEMS);
+        int w = pfs_font_width(FONT_MAIN, buf);      /* centre it in the panel */
+        pfs_font_write(d->ui, FONT_MAIN, d->panel->x + (pfs_image_width(d->panel->frames->image) - w) / 2,
+                       d->panel->y + 3, buf);
+        if (d->gems_taken == NUM_GEMS) {
+            const char *msg = "ALL GEMS FOUND!\nPRESS R TO PLAY AGAIN";
+            int mw = pfs_font_width(FONT_MAIN, msg);
+            pfs_font_write(NULL, FONT_MAIN, (VIEW_W - mw) / 2, 96, msg);
+        }
+    }
+
     /* --- debug overlay (window pixels) */
     pfs_debug_text(8, 8 + 16 * 4, 0xffffff, 0, "FPS %.0f  gems %d/%d  zoom %.2f  %s",
                    pfs_fps(), d->gems_taken, NUM_GEMS, cam->zoom,
@@ -421,8 +456,6 @@ static void demo_update(void *user, float dt)
     } else {
         pfs_debug_text(8, 8 + 16 * 5, 0xa0e0ff, 0, "music stopped (M to play)");
     }
-    if (d->gems_taken == NUM_GEMS)
-        pfs_debug_text(8, 8 + 16 * 6.5f, 0xffe080, 0, "All gems found!  Press R to scatter them again.");
     if (d->show_help) {
         int ww, wh;
         pfs_window_size(&ww, &wh);

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate the walk demo's PNG art (sheet.png, ground.png, clouds.png,
-observer.png).
+observer.png, font.png, panel.png).
 
 Stand-in for an artist: the sprites are pixel art written as strings, the
 ground and cloud shadows are procedural. The PNGs are committed; rerun
@@ -121,6 +121,73 @@ FONT3x5 = {   # just enough letters for the observer's greeting
     '!': [".X.", ".X.", ".X.", "...", ".X."],
 }
 
+# The demo's image font (font.png): 5-row pixel glyphs of varying width,
+# drawn at 2x with a 1-pixel drop shadow. Must match FONT_ORDER / FONT_W in
+# main.c: glyph i is in cell (i % 16, i // 16) of a 12x11 grid, and its
+# width in the font table is 2 * art width + 2 (shadow + 1 pixel gap).
+GLYPHS = {
+    'A': [".X.", "X.X", "XXX", "X.X", "X.X"], 'B': ["XX.", "X.X", "XX.", "X.X", "XX."],
+    'C': [".XX", "X..", "X..", "X..", ".XX"], 'D': ["XX.", "X.X", "X.X", "X.X", "XX."],
+    'E': ["XXX", "X..", "XX.", "X..", "XXX"], 'F': ["XXX", "X..", "XX.", "X..", "X.."],
+    'G': [".XX", "X..", "X.X", "X.X", ".XX"], 'H': ["X.X", "X.X", "XXX", "X.X", "X.X"],
+    'I': ["X", "X", "X", "X", "X"],           'J': ["..X", "..X", "..X", "X.X", ".X."],
+    'K': ["X.X", "X.X", "XX.", "X.X", "X.X"], 'L': ["X..", "X..", "X..", "X..", "XXX"],
+    'M': ["X...X", "XX.XX", "X.X.X", "X...X", "X...X"],
+    'N': ["X..X", "XX.X", "X.XX", "X..X", "X..X"],
+    'O': [".X.", "X.X", "X.X", "X.X", ".X."], 'P': ["XX.", "X.X", "XX.", "X..", "X.."],
+    'Q': [".X.", "X.X", "X.X", "XX.", ".XX"], 'R': ["XX.", "X.X", "XX.", "X.X", "X.X"],
+    'S': [".XX", "X..", ".X.", "..X", "XX."], 'T': ["XXX", ".X.", ".X.", ".X.", ".X."],
+    'U': ["X.X", "X.X", "X.X", "X.X", "XXX"], 'V': ["X.X", "X.X", "X.X", "X.X", ".X."],
+    'W': ["X...X", "X...X", "X.X.X", "XX.XX", "X...X"],
+    'X': ["X.X", "X.X", ".X.", "X.X", "X.X"], 'Y': ["X.X", "X.X", ".X.", ".X.", ".X."],
+    'Z': ["XXX", "..X", ".X.", "X..", "XXX"],
+    '0': ["XXX", "X.X", "X.X", "X.X", "XXX"], '1': [".X", "XX", ".X", ".X", ".X"],
+    '2': ["XX.", "..X", ".X.", "X..", "XXX"], '3': ["XX.", "..X", ".X.", "..X", "XX."],
+    '4': ["X.X", "X.X", "XXX", "..X", "..X"], '5': ["XXX", "X..", "XX.", "..X", "XX."],
+    '6': [".XX", "X..", "XXX", "X.X", "XXX"], '7': ["XXX", "..X", ".X.", ".X.", ".X."],
+    '8': ["XXX", "X.X", "XXX", "X.X", "XXX"], '9': ["XXX", "X.X", "XXX", "..X", "XX."],
+    '!': ["X", "X", "X", ".", "X"],           '.': [".", ".", ".", ".", "X"],
+    ',': [".", ".", ".", "X", "X"],           ':': [".", "X", ".", "X", "."],
+    '/': ["..X", "..X", ".X.", "X..", "X.."], '-': ["...", "...", "XXX", "...", "..."],
+    '?': ["XX.", "..X", ".X.", "...", ".X."], "'": ["X", "X", ".", ".", "."],
+    ' ': ["..", "..", "..", "..", ".."],
+}
+FONT_ORDER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!.,:/-?' "
+
+
+def font():
+    cw, ch = 12, 11
+    rows = (len(FONT_ORDER) + 15) // 16
+    img = Image.new("RGBA", (16 * cw, rows * ch), (0, 0, 0, 0))
+    for i, c in enumerate(FONT_ORDER):
+        ox, oy = (i % 16) * cw, (i // 16) * ch
+        for colour, off in (('k', 1), ('w', 0)):      # shadow first, then face
+            for j, row in enumerate(GLYPHS[c]):
+                for k, p in enumerate(row):
+                    if p == 'X':
+                        for dy in range(2):
+                            for dx in range(2):
+                                img.putpixel((ox + 2 * k + dx + off, oy + 2 * j + dy + off),
+                                             PAL[colour] + (255,))
+    return img
+
+
+def font_widths():
+    return "".join(str(len(GLYPHS[c][0])) for c in FONT_ORDER)
+
+
+def panel(w=84, h=17):
+    # A dark translucent box with a light rim and clipped corners, for UI.
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    for y in range(h):
+        for x in range(w):
+            cx, cy = min(x, w - 1 - x), min(y, h - 1 - y)
+            if cx + cy < 1:
+                continue                                # clipped corner
+            rim = cx == 0 or cy == 0 or cx + cy == 1
+            img.putpixel((x, y), PAL['s'] + (230,) if rim else PAL['k'] + (190,))
+    return img
+
 
 def observer():
     # The easter egg: a big pale face watching from behind the camera, with
@@ -171,7 +238,9 @@ def observer():
 if __name__ == "__main__":
     rng = random.Random(1234)
     for name, im in (("sheet", sheet()), ("ground", ground(rng)), ("clouds", clouds(rng)),
-                     ("observer", observer())):
+                     ("observer", observer()), ("font", font()), ("panel", panel())):
         path = os.path.join(HERE, name + ".png")
         im.save(path, optimize=True)
         print("wrote", path, im.size)
+    print("FONT_ORDER", repr(FONT_ORDER))
+    print("FONT_W (art widths)", font_widths())

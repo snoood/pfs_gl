@@ -66,6 +66,7 @@ add_library(pfs STATIC
     src/pfs_pack.c
     src/pfs_fx.c
     src/pfs_text.c
+    src/pfs_font.c
     $<TARGET_OBJECTS:pfs_stb>
 )
 target_include_directories(pfs PUBLIC include PRIVATE src third_party/stb)

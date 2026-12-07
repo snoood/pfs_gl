@@ -109,6 +109,7 @@ int pfs_run(const pfs_config *cfg_in, const pfs_callbacks *cb, void *user)
         }
         render_frame();                            /* 4. render  */
         text_reset();
+        font_reset();
         G.frames++;
 
         fps_frames++;                              /* 5. pacing  */
@@ -134,5 +135,6 @@ done:
     plat_shutdown();
     free(G.text_cmds);
     free(G.text_chars);
+    font_shutdown();
     return rc;
 }

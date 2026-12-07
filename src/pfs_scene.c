@@ -72,6 +72,7 @@ void pfs_layer_free(pfs_layer *l)
 {
     if (!l) return;
     while (l->sprite_count) pfs_sprite_free(l->sprites[l->sprite_count - 1]);
+    font_forget_layer(l);
     free(l->sprites);
     for (int i = 0; i < G.layer_count; i++)
         if (G.layers[i] == l) {
@@ -124,6 +125,27 @@ void pfs_sprite_free(pfs_sprite *s)
             break;
         }
     free(s);
+}
+
+void pfs_ui_image_set(pfs_sprite *s, pfs_image *img)
+{
+    if (!s) return;
+    s->image_frame = (pfs_frame){ img, 0, 0, img ? img->w : 0, img ? img->h : 0, 0, 0 };
+    s->frames = &s->image_frame;
+    s->frame_count = 1;
+    s->frame = 0;
+    s->anim_fps = 0; s->anim_count = 0;
+    s->width = s->image_frame.w; s->height = s->image_frame.h;
+    s->hot_x = s->hot_y = 0;
+}
+
+pfs_sprite *pfs_ui_image(pfs_layer *layer, pfs_image *img, float x, float y)
+{
+    pfs_sprite *s = pfs_sprite_new(layer, NULL, 0);
+    if (!s) return NULL;
+    pfs_ui_image_set(s, img);
+    s->x = x; s->y = y;
+    return s;
 }
 
 void pfs_sprite_play(pfs_sprite *s, int first, int count, float fps)

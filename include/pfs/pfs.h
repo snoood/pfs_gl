@@ -229,6 +229,7 @@ typedef struct pfs_sprite {
 
     void *user;               /* free for game use                     */
     pfs_layer *layer;         /* owning layer (read only)              */
+    pfs_frame image_frame;    /* internal: the frame of a pfs_ui_image */
 } pfs_sprite;
 
 typedef enum pfs_layer_kind {
@@ -294,6 +295,57 @@ void        pfs_sprite_free(pfs_sprite *s);
 void        pfs_sprite_play(pfs_sprite *s, int first, int count, float fps);
 pfs_rect    pfs_sprite_box(const pfs_sprite *s);   /* collision box */
 int         pfs_sprite_overlap(const pfs_sprite *a, const pfs_sprite *b);
+
+/* ------------------------------------------------------------------ */
+/* UI images and image fonts                                           */
+/* ------------------------------------------------------------------ */
+
+/* A whole image as a sprite, top-left at x, y (screen pixels on a UI
+ * layer; also works on a world sprite layer). No hotspot, no frames to
+ * manage: the returned sprite's x, y, visible, alpha, tint and scale work
+ * as usual; free it with pfs_sprite_free. Free it before its image. */
+pfs_sprite *pfs_ui_image(pfs_layer *layer, pfs_image *img, float x, float y);
+/* Swap the image shown by a pfs_ui_image sprite (size follows the image). */
+void        pfs_ui_image_set(pfs_sprite *s, pfs_image *img);
+
+/* Image fonts. A font is a table of characters, each a rectangle on an
+ * image: top-left x, y and width w; every character in a font has the
+ * font's height. The width is also how far the pen moves, so include any
+ * spacing in it. Characters are case sensitive; ones the font doesn't
+ * define are skipped (not drawn, no space taken), so define ' ' (any
+ * empty area of the image, with the width you want) to get spaces. */
+#define PFS_MAX_FONTS 16
+
+typedef struct pfs_glyph {
+    char       ch;        /* the character (case sensitive)            */
+    pfs_image *image;     /* the image it's on                         */
+    int        x, y;      /* top-left of the character on the image    */
+    int        w;         /* width in pixels (= advance)               */
+} pfs_glyph;
+
+/* Define (or replace) font `font` (0..PFS_MAX_FONTS-1) with the given
+ * height and characters. A later entry for the same character wins;
+ * entries with no image, w <= 0 or a rectangle outside their image are
+ * skipped with a warning. Returns the number of characters defined, or
+ * -1 for a bad font index or height. count 0 clears the font (height and
+ * glyphs are then ignored). The font
+ * refers to the images (doesn't copy them). */
+int  pfs_font_define(int font, int height, const pfs_glyph *glyphs, int count);
+int  pfs_font_height(int font);     /* 0 if the font isn't defined */
+
+/* Write text in a font, top-left of the first character at x, y (UI
+ * layer screen pixels). '\n' (or '\r', or "\r\n") starts the next line at
+ * x, y + line * height. Drawn this frame only, like pfs_debug_text: call
+ * it every frame (in update) while the text should show. It's drawn on
+ * `layer` (a UI layer) after that layer's sprites, with the layer's
+ * visibility, tint and alpha; layer NULL draws it on top of every UI
+ * layer. Returns the width of the widest line in pixels. */
+int  pfs_font_write(pfs_layer *layer, int font, float x, float y, const char *text);
+/* printf-style version (text up to 1023 characters). */
+int  pfs_font_writef(pfs_layer *layer, int font, float x, float y, const char *fmt, ...);
+/* Width of the widest line of text in pixels, without drawing it (for
+ * centring or right-aligning). Lines: count them yourself * height. */
+int  pfs_font_width(int font, const char *text);
 
 /* ------------------------------------------------------------------ */
 /* Camera                                                              */

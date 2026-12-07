@@ -189,6 +189,49 @@ static int init(void *u)
         pfs_image_free(tile);
     }
 
+    /* ---- image fonts and UI images */
+    {
+        static uint8_t clear[64 * 16 * 4];
+        pfs_image *fimg = pfs_image_create(64, 16, clear, 0);
+        pfs_glyph g[] = {
+            { 'A', fimg, 0, 0, 5 }, { 'a', fimg, 8, 0, 4 }, { ' ', fimg, 16, 0, 3 },
+            { 'B', fimg, 60, 0, 8 },          /* runs off the image: skipped */
+            { 'C', NULL, 0, 0, 5 },           /* no image: skipped */
+            { 'A', fimg, 24, 0, 6 },          /* later entry wins */
+        };
+        CHECK(pfs_font_define(PFS_MAX_FONTS, 8, g, 1) == -1 && pfs_font_define(0, 0, g, 1) == -1,
+              "font_define rejects a bad index or height");
+        CHECK(pfs_font_define(2, 8, g, 6) == 3 && pfs_font_height(2) == 8,
+              "font_define counts the valid characters (3)");
+        CHECK(pfs_font_width(2, "Aa A") == 6 + 4 + 3 + 6, "width adds character widths (%d)",
+              pfs_font_width(2, "Aa A"));
+        CHECK(pfs_font_width(2, "AxBzC") == 6, "undefined characters take no space");
+        CHECK(pfs_font_width(2, "a\nAAA\r\nA\rAA") == 18, "width is the widest line (CR, LF, CRLF)");
+        CHECK(pfs_font_width(3, "A") == 0 && pfs_font_height(3) == 0, "undefined font has no size");
+        pfs_layer *ui = pfs_layer_ui(9);
+        CHECK(pfs_font_write(ui, 2, 10, 10, "AaA") == 16 && pfs_font_writef(NULL, 2, 0, 0, "%s%d", "A", 7) == 6,
+              "font_write queues text and returns its width");
+        pfs_layer *wl = pfs_layer_sprites(-2, 0);
+        CHECK(pfs_font_write(wl, 2, 0, 0, "A") == 0, "font_write refuses non-UI layers");
+        pfs_layer_free(wl);
+
+        pfs_sprite *ui_img = pfs_ui_image(ui, fimg, 12, 34);
+        CHECK(ui_img && ui_img->x == 12 && ui_img->y == 34 && ui_img->hot_x == 0 && ui_img->hot_y == 0 &&
+              ui_img->width == 64 && ui_img->height == 16 && ui_img->frames->image == fimg,
+              "ui_image: top-left placement at the image's size");
+        pfs_image *other = pfs_image_create(8, 4, NULL, 0);
+        pfs_ui_image_set(ui_img, other);
+        CHECK(ui_img->frames->image == other && ui_img->width == 8 && ui_img->height == 4,
+              "ui_image_set swaps the image and size");
+        pfs_sprite_free(ui_img);
+        pfs_image_free(other);
+        pfs_layer_free(ui);                     /* its queued text is dropped */
+
+        pfs_image_free(fimg);
+        CHECK(pfs_font_width(2, "Aa") == 0, "freeing a font's image removes its characters");
+        CHECK(pfs_font_define(2, 0, NULL, 0) == 0 && pfs_font_height(2) == 0, "count 0 clears a font");
+    }
+
     /* ---- painting sprites */
     {
         static uint8_t clear[16 * 16 * 4];

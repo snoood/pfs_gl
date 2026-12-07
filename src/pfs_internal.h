@@ -22,6 +22,23 @@ typedef struct pfs_text_cmd {
     int start, len;            /* range in G.text_chars */
 } pfs_text_cmd;
 
+typedef struct pfs_font_glyph {
+    pfs_image *image;          /* NULL = not defined */
+    int x, y, w;
+} pfs_font_glyph;
+
+typedef struct pfs_font {
+    int height;                /* 0 = font not defined */
+    pfs_font_glyph g[256];
+} pfs_font;
+
+typedef struct pfs_font_cmd {
+    pfs_layer *layer;          /* NULL = above all UI layers */
+    int font;                  /* -1 = dropped (its layer was freed) */
+    float x, y;
+    int start, len;            /* range in G.font_chars */
+} pfs_font_cmd;
+
 typedef struct pfs_engine {
     pfs_config cfg;
     int running;
@@ -54,6 +71,13 @@ typedef struct pfs_engine {
     int text_count, text_cap;
     char *text_chars;
     int text_len, text_chars_cap;
+
+    /* image fonts and their per-frame text queue (reset each frame) */
+    pfs_font fonts[PFS_MAX_FONTS];
+    pfs_font_cmd *font_cmds;
+    int font_count, font_cap;
+    char *font_chars;
+    int font_len, font_chars_cap;
 
     char screenshot_path[1024];
 } pfs_engine;
@@ -107,6 +131,11 @@ void fx_tick(float dt);
 
 /* text (pfs_text.c) */
 void   text_reset(void);
+/* image fonts (pfs_font.c) */
+void   font_forget_image(const pfs_image *img);
+void   font_forget_layer(const pfs_layer *l);
+void   font_reset(void);
+void   font_shutdown(void);
 GLuint text_build_atlas(int *w, int *h);
 int    text_glyph(unsigned char ch, int *sx, int *sy);
 

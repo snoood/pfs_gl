@@ -57,6 +57,7 @@ void pfs_image_free(pfs_image *img)
 {
     if (!img) return;
     if (G.observer.image == img) G.observer.image = NULL;
+    font_forget_image(img);
     for (pfs_image **p = &G.images; *p; p = &(*p)->next)
         if (*p == img) { *p = img->next; break; }
     glDeleteTextures(1, &img->tex);

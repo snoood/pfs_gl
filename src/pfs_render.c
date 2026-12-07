@@ -365,6 +365,35 @@ static void draw_observer(float pz)
     quad(img->tex, x0, y0, x0 + w, y0 + h, pz, 1, 0, 0, 1, white);
 }
 
+/* Image-font text queued for UI layer l this frame (NULL: the text
+ * written with no layer, drawn above every UI layer). */
+static void draw_font_text(const pfs_layer *l)
+{
+    float rgba[4] = { 1, 1, 1, 1 };
+    if (l) layer_rgba(l, rgba);
+    for (int i = 0; i < G.font_count; i++) {
+        const pfs_font_cmd *t = &G.font_cmds[i];
+        if (t->layer != l || t->font < 0) continue;
+        const pfs_font *f = &G.fonts[t->font];
+        float h = (float)f->height, x = t->x, y = t->y;
+        const unsigned char *s = (const unsigned char *)G.font_chars + t->start;
+        for (int k = 0; k < t->len; k++) {
+            unsigned char ch = s[k];
+            if (ch == '\n' || ch == '\r') {
+                if (ch == '\r' && k + 1 < t->len && s[k + 1] == '\n') k++;
+                x = t->x; y += h;
+                continue;
+            }
+            const pfs_font_glyph *g = &f->g[ch];
+            if (!g->image) continue;
+            float iw = (float)g->image->w, ih = (float)g->image->h;
+            quad(g->image->tex, x, y, x + g->w, y + h, 0,
+                 g->x / iw, g->y / ih, (g->x + g->w) / iw, (g->y + h) / ih, rgba);
+            x += g->w;
+        }
+    }
+}
+
 static int cmp_layer_z(const void *a, const void *b)
 {
     const pfs_layer *p = *(pfs_layer *const *)a, *q = *(pfs_layer *const *)b;
@@ -508,7 +537,11 @@ void render_frame(void)
     mat4 ui = mat4_ortho(0, (float)R.vw, (float)R.vh, 0, -4096, 4096);
     set_mvp(&ui, 0, G.bright_ui);
     n = gather(is_ui);
-    for (int i = 0; i < n; i++) draw_sprite_layer(R.sorted[i], 0);
+    for (int i = 0; i < n; i++) {
+        draw_sprite_layer(R.sorted[i], 0);
+        draw_font_text(R.sorted[i]);
+    }
+    draw_font_text(NULL);                 /* text written with no layer */
     flush();
 
     /* 5. present to the window */

@@ -6,6 +6,8 @@ image  sheet   sheet.png                 # all sprites, 16x16 cells
 image  ground  ground.png  repeat        # tiles under the whole world
 image  clouds  clouds.png  repeat        # translucent cloud shadows
 image  observer observer.png             # the easter egg (pfs_observer_set)
+image  font    font.png                  # image font (pfs_font_define in main.c)
+image  panel   panel.png                 # UI box behind the gem count (pfs_ui_image)
 
 # --- player walk cycles: stand, step L, stand, step R ----------------------
 #      set          image  cell   hot   cells (col,row)

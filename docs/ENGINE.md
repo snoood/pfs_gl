@@ -129,6 +129,7 @@ src/pfs_pack_format.h    the pack file layout (shared with the packer)
 src/pfs_stb.c            compiles the vendored stb_image / stb_vorbis
 src/pfs_fx.c             screen flash and shake
 src/pfs_text.c           built-in debug font + per-frame text queue
+src/pfs_font.c           image fonts + their per-frame text queue
 src/pfs_debug_font.h     generated 8x16 font bitmap (tools/gen_debug_font.py)
 src/pfs_math.h           4x4 matrix helpers
 src/pfs_internal.h       engine-private shared state (`G`)
@@ -421,6 +422,82 @@ with `layer->image = other;` (it takes effect the next frame; use an
 image with `PFS_IMAGE_REPEAT` if the layer repeats). **`PFS_SORT_Y`** on a sprite layer draws sprites in order of
 their `y` so that things lower on the screen overlap things above them.
 
+### UI images
+
+A whole image on a UI layer, placed by its top-left corner. There's no
+hotspot and no frame set to manage:
+
+```c
+pfs_sprite *box = pfs_ui_image(ui, pfs_pack_image(pack, "panel"), 232, 4);
+box->x = 10;                                   /* move it any time */
+pfs_ui_image_set(box, pfs_pack_image(pack, "panel_red"));   /* swap the image */
+pfs_sprite_free(box);                          /* remove it */
+```
+
+It returns an ordinary sprite, so `visible`, `alpha`, `tint` and `scale`
+work as usual. UI coordinates are virtual-screen pixels (320×240 by
+default), origin top-left. It also works on a world sprite layer. Free
+the sprite before its image.
+
+### Image fonts
+
+A font is a table of characters cut from images. Each entry gives the
+character (case sensitive), the image it's on, the top-left x, y of the
+character there, and its width. The height is set once for the whole font,
+along with the font index (`0` to `PFS_MAX_FONTS - 1`, i.e. 0–15):
+
+```c
+pfs_image *sheet = pfs_pack_image(pack, "font");
+pfs_glyph glyphs[] = {
+    /* ch   image  x   y   w */
+    { 'A', sheet,  0,  0,  8 },
+    { 'B', sheet,  8,  0,  8 },
+    { 'i', sheet, 16,  0,  4 },
+    { ' ', sheet, 20,  0,  6 },    /* a space: any empty area, with a width */
+};
+pfs_font_define(0, 11, glyphs, 4);     /* font 0, characters 11 pixels high */
+```
+
+* The **width is also how far the pen moves** to the next character, so
+  include any gap between letters in it.
+* Characters the font doesn't define are **skipped**: not drawn and they
+  take no space. Define `' '` to get spaces.
+* A font can use several images. It refers to them rather than copying
+  them, so painting an image changes its characters too. Freeing an image
+  removes its characters from every font.
+* Calling `pfs_font_define` again for the same index replaces the font;
+  `pfs_font_define(i, 0, NULL, 0)` (any `count` of 0) clears it.
+* Entries with no image, a width ≤ 0, or a rectangle that runs off their
+  image are skipped with a warning. It returns how many characters it
+  defined, or -1 for a bad index or height.
+
+Writing text, top-left of the first character at x, y:
+
+```c
+/* in update, every frame the text should show */
+pfs_font_write(ui, 0, 8, 8, "SCORE");
+pfs_font_writef(ui, 0, 8, 20, "GEMS %d/%d", got, total);
+int w = pfs_font_width(0, "PAUSED");                   /* measure without drawing */
+pfs_font_write(NULL, 0, (320 - w) / 2, 100, "PAUSED"); /* centred, above all UI */
+```
+
+* **Line breaks:** `'\n'`, `'\r'` or `"\r\n"` start the next line at
+  `x, y + line × height`, where `line` counts from 0.
+* **Per frame:** text is drawn for the current frame only, like debug
+  text, so call it from `update` each frame. That suits text that
+  changes (scores, timers) and means there's nothing to remove.
+* **Layering:** it's drawn on the given UI layer after that layer's
+  sprites, so it sits on top of panels made with `pfs_ui_image`. It takes
+  the layer's visibility, tint and alpha (so a layer's tint colours its
+  text) and UI brightness. Pass `NULL` to draw on top of every UI layer.
+* All three return or measure the **width of the widest line** in pixels.
+  For the height, multiply the number of lines by `pfs_font_height(font)`.
+
+The walk demo defines a font from `font.png` (a chunky 3×5 pixel font
+drawn at 2× with a shadow) and shows `GEMS n/12` on a `pfs_ui_image`
+panel at the top right, plus a centred two-line message when every gem
+is found.
+
 ### Camera
 
 ```c
@@ -710,8 +787,9 @@ It's drawn every frame you call it, in window pixels, with a drop shadow.
 The font is DejaVu Sans Mono rendered into an embedded 8×16 bitmap
 (`src/pfs_debug_font.h`), so it works on any system with no font library
 or font files. Regenerate it with `python3 tools/gen_debug_font.py
-[font.ttf]` (needs Pillow). Image-based game fonts, where each character
-is a frame on a sheet as the brief asks, are planned separately.
+[font.ttf]` (needs Pillow). For text in the game itself, use image fonts
+(§4, "Image fonts"), which draw in the virtual screen like everything
+else.
 
 ---
 
@@ -883,5 +961,4 @@ out = clamp((music x music volume + sum(sound x its volume)) x master)
 
 ## 13. Not built yet
 
-See `DEVELOPMENT_NOTES.md` → *Roadmap* for the current list: image fonts, and
-more.
+See `DEVELOPMENT_NOTES.md` → *Roadmap* for the current list.

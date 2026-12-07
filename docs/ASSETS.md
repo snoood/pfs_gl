@@ -107,8 +107,11 @@ To make an OGG from a WAV: `oggenc -q 4 -o out.ogg in.wav` (from
 `demos/walk/assets/` holds the committed source assets plus the scripts
 that produced them:
 
-* `make_art.py` writes `sheet.png`, `ground.png`, `clouds.png` and
-  `observer.png` (the easter egg, see ENGINE.md)
+* `make_art.py` writes `sheet.png`, `ground.png`, `clouds.png`,
+  `observer.png` (the easter egg, see ENGINE.md), `font.png` (the demo's
+  image font: glyphs in a 12×11 grid in the order of `FONT_ORDER`; its
+  glyph widths must match `FONT_ART_W` in `main.c`, which the script
+  prints) and `panel.png` (the UI box behind the gem count)
   (pixel art from strings, plus procedural ground and cloud shadows).
   Needs Pillow.
 * `make_music.py` synthesises `theme.ogg`, an original 17-second
