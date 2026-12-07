@@ -22,6 +22,9 @@
  *           round (shows sprite backs and the observer), P perspective on/off,
  *           B fade to black and back, F11 or Alt+Enter full screen,
  *           F1 toggle help, Esc quit.
+ * Gamepad:  left stick walks (speed follows the tilt), d-pad moves,
+ *           B runs, A boom, Y stamp, LB/RB zoom steps, LT/RT zoom
+ *           smoothly, Start cycles the time of day.
  * Options:  --auto (character wanders by itself), --tod 0|1|2 (day, dusk,
  *           night), --zoom Z (start zoom), --pack FILE, --no-music,
  *           --tilt (start in the swinging 3D view), --spin (start
@@ -282,7 +285,7 @@ static void demo_update(void *user, float dt)
      * i.e. when the sample actually gets loud, not when the key is hit. */
     /* It also scorches the ground under the hero: painted into the decal
      * layer's image, so the mark stays for the rest of the run. */
-    if (pfs_key_pressed(PFS_KEY_SPACE)) {
+    if (pfs_key_pressed(PFS_KEY_SPACE) || pfs_button_pressed(PFS_BTN_A)) {
         pfs_sound_play(d->boom, 0);
         pfs_layer_paint_circle(d->decals, p->x, p->y, 11, 0x1a1c2c50);
         pfs_layer_paint_circle(d->decals, p->x, p->y, 7, 0x1a1c2c70);
@@ -290,7 +293,7 @@ static void demo_update(void *user, float dt)
     }
     /* T stamps a faded copy of the hero (current frame and facing) into
      * the decal layer, where it stays. */
-    if (pfs_key_pressed(PFS_KEY_T)) {
+    if (pfs_key_pressed(PFS_KEY_T) || pfs_button_pressed(PFS_BTN_Y)) {
         float a = p->alpha;
         p->alpha = 0.45f;
         pfs_layer_paint_sprite(d->decals, p);
@@ -302,8 +305,12 @@ static void demo_update(void *user, float dt)
     }
     if (pfs_key_pressed(PFS_KEY_F)) pfs_fx_flash(0xffffff, 0.8f, 0.3f);
     if (pfs_key_pressed(PFS_KEY_R)) reset_gems(d);
-    if (pfs_key_pressed(PFS_KEY_E) || pfs_key_pressed(PFS_KEY_EQUALS)) d->target_zoom *= 1.5f;
-    if (pfs_key_pressed(PFS_KEY_Q) || pfs_key_pressed(PFS_KEY_MINUS)) d->target_zoom /= 1.5f;
+    if (pfs_key_pressed(PFS_KEY_E) || pfs_key_pressed(PFS_KEY_EQUALS) || pfs_button_pressed(PFS_BTN_R))
+        d->target_zoom *= 1.5f;
+    if (pfs_key_pressed(PFS_KEY_Q) || pfs_key_pressed(PFS_KEY_MINUS) || pfs_button_pressed(PFS_BTN_L))
+        d->target_zoom /= 1.5f;
+    /* gamepad triggers zoom smoothly: RT in, LT out, faster the harder */
+    d->target_zoom *= 1.0f + (pfs_pad_axis(PFS_AXIS_R2) - pfs_pad_axis(PFS_AXIS_L2)) * 1.5f * dt;
     if (d->target_zoom < 1.0f) d->target_zoom = 1.0f;
     if (d->target_zoom > 3.375f) d->target_zoom = 3.375f;
 
@@ -340,16 +347,21 @@ static void demo_update(void *user, float dt)
     if (pfs_key_pressed(PFS_KEY_LEFTBRACKET))  pfs_music_set_volume(fmaxf(0.0f, pfs_music_volume() - 0.1f));
 
     /* --- input -> movement */
-    float mx = 0, my = 0;
+    float mx = 0, my = 0, tilt = 1;
     if (d->auto_walk) {                 /* lazy figure-of-eight wander */
         mx = cosf((float)t * 0.7f);
         my = sinf((float)t * 1.4f);
+    } else if (pfs_pad_axis(PFS_AXIS_LEFT_X) != 0 || pfs_pad_axis(PFS_AXIS_LEFT_Y) != 0) {
+        /* analog stick: direction and speed from how far it's pushed */
+        mx = pfs_pad_axis(PFS_AXIS_LEFT_X);
+        my = pfs_pad_axis(PFS_AXIS_LEFT_Y);
+        tilt = sqrtf(mx * mx + my * my);
     } else {
         mx = (float)(pfs_button_down(PFS_BTN_RIGHT) - pfs_button_down(PFS_BTN_LEFT));
         my = (float)(pfs_button_down(PFS_BTN_DOWN) - pfs_button_down(PFS_BTN_UP));
     }
     float len = sqrtf(mx * mx + my * my);
-    float speed = pfs_button_down(PFS_BTN_B) ? 120.0f : 70.0f;
+    float speed = (pfs_button_down(PFS_BTN_B) ? 120.0f : 70.0f) * (tilt > 1 ? 1 : tilt);
     if (len > 0.1f) {
         mx /= len; my /= len;
         /* move one axis at a time so we slide along obstacles */
@@ -363,7 +375,7 @@ static void demo_update(void *user, float dt)
         if (fabsf(mx) > fabsf(my)) { d->facing = 2; p->flip_x = mx < 0; }
         else { d->facing = my < 0 ? 1 : 0; p->flip_x = 0; }
         p->frames = d->hero[d->facing];         /* swap walk cycle */
-        pfs_sprite_play(p, 0, 4, speed > 100 ? 12.0f : 8.0f);
+        pfs_sprite_play(p, 0, 4, speed > 100 ? 12.0f : speed > 40 ? 8.0f : 5.0f);
     } else {
         p->frames = d->hero[d->facing];
         pfs_sprite_play(p, 0, 1, 0);             /* stand still */
@@ -441,9 +453,10 @@ static void demo_update(void *user, float dt)
     }
 
     /* --- debug overlay (window pixels) */
-    pfs_debug_text(8, 8 + 16 * 4, 0xffffff, 0, "FPS %.0f  gems %d/%d  zoom %.2f  %s",
+    pfs_debug_text(8, 8 + 16 * 4, 0xffffff, 0, "FPS %.0f  gems %d/%d  zoom %.2f  %s  pad: %s",
                    pfs_fps(), d->gems_taken, NUM_GEMS, cam->zoom,
-                   cam->projection == PFS_PERSPECTIVE ? "perspective" : "orthographic");
+                   cam->projection == PFS_PERSPECTIVE ? "perspective" : "orthographic",
+                   pfs_pad_connected() ? pfs_pad_name() : "none");
     if (pfs_music_playing()) {
         double pos = pfs_music_position();
         int bars = (int)(pfs_music_level() * 20 + 0.5f);
@@ -459,10 +472,11 @@ static void demo_update(void *user, float dt)
     if (d->show_help) {
         int ww, wh;
         pfs_window_size(&ww, &wh);
-        pfs_debug_text(8, wh - 8 - 16 * 3, 0xd0d0d0, 0,
+        pfs_debug_text(8, wh - 8 - 16 * 4, 0xd0d0d0, 0,
                        "move: arrows/WASD  run: X  zoom: Q/E  light: N  boom: Space  stamp: T  flash: F\n"
                        "music: M  volume: [ ]  3D view: C  spin: V  perspective: P  fade: B  reset: R\n"
-                       "full screen: F11 or Alt+Enter  help: F1  quit: Esc");
+                       "full screen: F11 or Alt+Enter  help: F1  quit: Esc\n"
+                       "pad: stick walk  B run  A boom  Y stamp  LB/RB LT/RT zoom  Start light");
     }
 }
 

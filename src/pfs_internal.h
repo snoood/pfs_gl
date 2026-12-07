@@ -49,6 +49,8 @@ typedef struct pfs_engine {
     /* input */
     uint8_t keys[PFS_KEY_COUNT], keys_prev[PFS_KEY_COUNT];
     uint8_t btn[PFS_BTN_COUNT], btn_prev[PFS_BTN_COUNT];
+    float axes[PFS_AXIS_COUNT];      /* this frame's pad axes, dead zone applied */
+    float pad_deadzone;
 
     /* scene */
     pfs_layer **layers;
@@ -92,6 +94,7 @@ void   plat_swap(void);
 void   plat_drawable_size(int *w, int *h);
 int    plat_set_fullscreen(int on);   /* 0 ok, -1 failed */
 int    plat_fullscreen(void);
+const char *plat_pad_name(void);   /* NULL if no gamepad */
 double plat_time(void);
 void   plat_sleep(double seconds);
 /* Read a whole file into malloc'd memory (caller frees). NULL on error. */

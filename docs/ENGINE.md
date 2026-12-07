@@ -48,6 +48,7 @@ it needs no display or speakers.
 | Test | Needs GPU | What it checks |
 |---|---|---|
 | `engine` | yes (label `gpu`) | pack loading, music playback |
+| `pad` | yes (label `gpu`) | gamepad buttons, sticks, triggers, dead zone and unplugging, using an SDL virtual controller |
 | `pack_build` | no | packer builds the demo pack from its manifest |
 | `pack_list` | no | `pfs_pack --list` reads the pack back |
 | `pack_rejects_bad_frame` | no | packer rejects a frame outside its image |
@@ -140,6 +141,7 @@ demos/walk/assets/       its PNGs, OGG music, manifest + generator scripts
 tools/pfs_pack/          the asset packer (see ASSETS.md)
 tools/gen_debug_font.py  regenerates pfs_debug_font.h from a TTF
 tests/test_engine.c      automated tests (ctest)
+tests/test_pad.c         gamepad tests with a virtual controller (ctest)
 third_party/stb/         stb_image.h v2.30, stb_vorbis.c v1.22 (public domain)
 ```
 
@@ -745,8 +747,10 @@ Virtual console buttons map the keyboard and the first connected gamepad
 | Button | Keyboard | Gamepad |
 |---|---|---|
 | `PFS_BTN_UP/DOWN/LEFT/RIGHT` | arrows, WASD | d-pad, left stick |
-| `PFS_BTN_A` | Z, J | A |
-| `PFS_BTN_B` | X, K | B |
+| `PFS_BTN_A` / `B` / `X` / `Y` | Z or J / X or K / L / I | face buttons by position: bottom / right / left / top |
+| `PFS_BTN_L` / `R` | none | shoulders (LB / RB) |
+| `PFS_BTN_L2` / `R2` | none | triggers, pressed past half way |
+| `PFS_BTN_L3` / `R3` | none | stick clicks |
 | `PFS_BTN_START` | Enter | Start |
 | `PFS_BTN_SELECT` | Tab | Back |
 
@@ -754,7 +758,35 @@ Virtual console buttons map the keyboard and the first connected gamepad
 is true only on the frame it goes down. For other keys use
 `pfs_key_down/pressed(PFS_KEY_*)`. Key codes are USB-HID scancodes, so
 they refer to physical positions and are the same on every keyboard
-layout.
+layout. C and V are deliberately not mapped to X and Y, since games
+often use them for their own keys.
+
+### Analog sticks and triggers
+
+```c
+float sx = pfs_pad_axis(PFS_AXIS_LEFT_X);    /* -1..1, +x right */
+float sy = pfs_pad_axis(PFS_AXIS_LEFT_Y);    /* -1..1, +y down  */
+float rt = pfs_pad_axis(PFS_AXIS_R2);        /* 0..1            */
+```
+
+* **Range:** sticks read −1 to 1 and triggers 0 to 1. Every axis reads 0
+  with no gamepad, since the keyboard has no analog input.
+* **When values update:** they're read once per frame, in the input step
+  before `update`.
+* **Dead zone:** the sticks have a round dead zone, default 0.2, set with
+  `pfs_pad_set_deadzone`. Inside it a stick reads exactly 0. Past it, the
+  length is rescaled from the dead zone up to full tilt onto 0 to 1,
+  keeping the direction, so movement starts smoothly. The length is
+  capped at 1, so diagonals aren't faster.
+* **Left stick as d-pad:** the left stick still drives the d-pad buttons
+  (past about 37% tilt), for games that only want digital directions.
+* **Triggers as buttons:** a trigger counts as pressed (`PFS_BTN_L2/R2`)
+  at half way.
+
+`pfs_pad_connected()` and `pfs_pad_name()` say whether a gamepad is in use
+and what SDL calls it. The engine uses the first gamepad found. When it's
+unplugged, the engine switches to the next one, if any. When no gamepad is
+left, every pad button and axis reads 0.
 
 ---
 

@@ -49,8 +49,13 @@ int  pfs_fullscreen(void)        { return plat_fullscreen(); }
 int  pfs_toggle_fullscreen(void) { plat_set_fullscreen(!plat_fullscreen()); return plat_fullscreen(); }
 const char *pfs_base_path(void) { return plat_base_path(); }
 
-int pfs_button_down(pfs_button b)    { return b < PFS_BTN_COUNT && G.btn[b]; }
-int pfs_button_pressed(pfs_button b) { return b < PFS_BTN_COUNT && G.btn[b] && !G.btn_prev[b]; }
+int pfs_button_down(pfs_button b)    { return (unsigned)b < PFS_BTN_COUNT && G.btn[b]; }
+int pfs_button_pressed(pfs_button b) { return (unsigned)b < PFS_BTN_COUNT && G.btn[b] && !G.btn_prev[b]; }
+float pfs_pad_axis(pfs_axis a)       { return (unsigned)a < PFS_AXIS_COUNT ? G.axes[a] : 0.0f; }
+void  pfs_pad_set_deadzone(float dz) { G.pad_deadzone = dz < 0 ? 0 : dz > 0.9f ? 0.9f : dz; }
+float pfs_pad_deadzone(void)         { return G.pad_deadzone; }
+int   pfs_pad_connected(void)        { return plat_pad_name() != NULL; }
+const char *pfs_pad_name(void)       { const char *n = plat_pad_name(); return n ? n : ""; }
 int pfs_key_down(int k)    { return k >= 0 && k < PFS_KEY_COUNT && G.keys[k]; }
 int pfs_key_pressed(int k) { return k >= 0 && k < PFS_KEY_COUNT && G.keys[k] && !G.keys_prev[k]; }
 

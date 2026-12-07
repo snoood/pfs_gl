@@ -306,23 +306,51 @@ pfs_pack *pack = pfs_pack_load(path);
 
 ## 3. Input
 
-The engine reads the keyboard and the first gamepad (gamepads can be
-plugged in at any time). There are two ways to read input:
+The engine reads the keyboard and the first gamepad. Gamepads can be
+plugged in or out at any time, and SDL recognises most of them (Xbox,
+PlayStation, Switch Pro and many others). There are three ways to read
+input:
 
 * **Pad buttons** (`pfs_button`): a virtual console pad. The keyboard and
   the gamepad both feed it.
+* **Pad axes** (`pfs_axis`): the analog sticks and triggers, from the
+  gamepad only.
 * **Raw keys**: keyboard scancodes, which are layout independent (the key
   in the "A" position is `PFS_KEY_A` on any layout).
 
-**Pad buttons**
+**Pad buttons.** The face buttons are named by **position**, Xbox style:
+A at the bottom, B on the right, X on the left, Y at the top. That's
+whatever the pad prints on them; on a PlayStation pad, A is Cross and Y
+is Triangle.
 
 | Button | Keyboard | Gamepad |
 |---|---|---|
-| `PFS_BTN_UP` / `DOWN` / `LEFT` / `RIGHT` | arrow keys or W/S/A/D | d-pad or left stick |
-| `PFS_BTN_A` | Z or J | A |
-| `PFS_BTN_B` | X or K | B |
+| `PFS_BTN_UP` / `DOWN` / `LEFT` / `RIGHT` | arrow keys or W/S/A/D | d-pad, or left stick pushed past about 37% |
+| `PFS_BTN_A` | Z or J | A (bottom) |
+| `PFS_BTN_B` | X or K | B (right) |
+| `PFS_BTN_X` | L | X (left) |
+| `PFS_BTN_Y` | I | Y (top) |
+| `PFS_BTN_L` / `PFS_BTN_R` | none | left / right shoulder (LB / RB, L1 / R1) |
+| `PFS_BTN_L2` / `PFS_BTN_R2` | none | left / right trigger (LT / RT, L2 / R2), pressed past half way |
+| `PFS_BTN_L3` / `PFS_BTN_R3` | none | left / right stick click |
 | `PFS_BTN_START` | Enter | Start |
-| `PFS_BTN_SELECT` | Tab | Back |
+| `PFS_BTN_SELECT` | Tab | Back / Select |
+
+**Pad axes**
+
+| Axis | Range | Meaning |
+|---|---|---|
+| `PFS_AXIS_LEFT_X` / `PFS_AXIS_LEFT_Y` | −1 … 1 | Left stick. +x is right, +y is **down** (the screen direction). |
+| `PFS_AXIS_RIGHT_X` / `PFS_AXIS_RIGHT_Y` | −1 … 1 | Right stick, same directions. |
+| `PFS_AXIS_L2` / `PFS_AXIS_R2` | 0 … 1 | Left / right trigger: 0 released, 1 fully pressed. |
+
+**Stick dead zone:**
+* The sticks have a round **dead zone** (default 0.2 of full tilt) so a
+  stick at rest reads exactly 0.
+* Past the dead zone, values rise smoothly from 0, so there's no jump.
+* A stick's length never goes over 1, even on the diagonals.
+
+With no gamepad, every axis reads 0.
 
 **Named keys:** `PFS_KEY_A`–`PFS_KEY_Z`, `PFS_KEY_0`–`PFS_KEY_9`,
 `PFS_KEY_F1`–`PFS_KEY_F12`, `PFS_KEY_RETURN`, `PFS_KEY_ESCAPE`,
@@ -375,6 +403,104 @@ int pfs_button_pressed(pfs_button b);
 **Example**
 ```c
 if (pfs_button_pressed(PFS_BTN_A)) jump();
+if (pfs_button_pressed(PFS_BTN_R2)) fire();    /* trigger pulled past half way */
+```
+
+### pfs_pad_axis
+
+Reads an analog stick or trigger.
+
+**Syntax**
+```c
+float pfs_pad_axis(pfs_axis a);
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| `a` | The axis, e.g. `PFS_AXIS_LEFT_X`. |
+
+**Returns:**
+* sticks: −1 to 1, after the dead zone;
+* triggers: 0 to 1;
+* 0 with no gamepad.
+
+**Example**
+```c
+/* walk at a speed that follows how far the stick is pushed */
+hero->x += pfs_pad_axis(PFS_AXIS_LEFT_X) * 80 * dt;
+hero->y += pfs_pad_axis(PFS_AXIS_LEFT_Y) * 80 * dt;
+```
+
+### pfs_pad_set_deadzone
+
+Sets the sticks' dead zone: how far a stick must be pushed before it
+reads anything. Raise it for worn sticks that drift; lower it for very
+fine aiming.
+
+**Syntax**
+```c
+void pfs_pad_set_deadzone(float dz);
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| `dz` | A fraction of full tilt, 0–0.9 (clamped). The default is 0.2. |
+
+**Example**
+```c
+pfs_pad_set_deadzone(0.3f);
+```
+
+### pfs_pad_deadzone
+
+The sticks' current dead zone.
+
+**Syntax**
+```c
+float pfs_pad_deadzone(void);
+```
+
+**Returns:** the dead zone, 0–0.9.
+
+**Example**
+```c
+pfs_font_writef(menu, 0, 100, 96, "DEAD ZONE %d%%", (int)(pfs_pad_deadzone() * 100 + 0.5f));
+```
+
+### pfs_pad_connected
+
+Whether a gamepad is in use.
+
+**Syntax**
+```c
+int pfs_pad_connected(void);
+```
+
+**Returns:** 1 if a gamepad is connected, otherwise 0.
+
+**Example**
+```c
+pfs_font_write(hud, 0, 80, 200, pfs_pad_connected() ? "PRESS A" : "PRESS Z");
+```
+
+### pfs_pad_name
+
+The connected gamepad's name, as SDL reports it.
+
+**Syntax**
+```c
+const char *pfs_pad_name(void);
+```
+
+**Returns:** the name, or `""` if there's no gamepad.
+
+**Example**
+```c
+pfs_debug_text(8, 8, 0xffffff, 0, "pad: %s", pfs_pad_connected() ? pfs_pad_name() : "none");
 ```
 
 ### pfs_key_down
@@ -3009,6 +3135,11 @@ sound  chime   chime.wav
 | `pfs_pack_sound` | [19](#19-asset-packs) |
 | `pfs_pack_sound_at` | [19](#19-asset-packs) |
 | `pfs_pack_sound_count` | [19](#19-asset-packs) |
+| `pfs_pad_axis` | [3](#3-input) |
+| `pfs_pad_connected` | [3](#3-input) |
+| `pfs_pad_deadzone` | [3](#3-input) |
+| `pfs_pad_name` | [3](#3-input) |
+| `pfs_pad_set_deadzone` | [3](#3-input) |
 | `pfs_quit` | [2](#2-lifecycle-and-window) |
 | `pfs_run` | [2](#2-lifecycle-and-window) |
 | `pfs_scene_brightness` | [14](#14-brightness-and-screen-effects) |

@@ -117,6 +117,13 @@ target_compile_options(test_engine PRIVATE ${PFS_WARN})
 add_dependencies(test_engine walk_pack)
 pfs_copy_runtime(test_engine)
 add_test(NAME engine COMMAND test_engine ${CMAKE_SOURCE_DIR}/bin/walk.pfs)
+add_executable(test_pad tests/test_pad.c)
+target_link_libraries(test_pad PRIVATE pfs)
+target_compile_options(test_pad PRIVATE ${PFS_WARN})
+pfs_copy_runtime(test_pad)
+add_test(NAME pad COMMAND test_pad)
+set_tests_properties(pad PROPERTIES LABELS gpu ENVIRONMENT
+    "SDL_VIDEODRIVER=${PFS_TEST_VIDEO_DRIVER};SDL_AUDIODRIVER=dummy")
 # Packer tests (no GPU needed - these run on every CI platform)
 add_test(NAME pack_build COMMAND pfs_pack
          ${CMAKE_SOURCE_DIR}/demos/walk/assets/walk.manifest ${CMAKE_BINARY_DIR}/test_walk.pfs)

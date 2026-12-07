@@ -83,16 +83,45 @@ const char *pfs_base_path(void);
 /* ------------------------------------------------------------------ */
 
 /* Virtual "console pad" buttons, fed by keyboard and the first gamepad.
- *   Keyboard: arrows/WASD, Z/J = A, X/K = B, Enter = START, Tab = SELECT
- *   Gamepad:  d-pad / left stick, A, B, Start, Back */
+ * Face buttons are named by position, Xbox style (A bottom, B right,
+ * X left, Y top), whatever the pad prints on them.
+ *   Keyboard: arrows/WASD, Z/J = A, X/K = B, L = X, I = Y,
+ *             Enter = START, Tab = SELECT (shoulders, triggers and stick
+ *             clicks are gamepad only)
+ *   Gamepad:  d-pad / left stick, A, B, X, Y, LB/RB, LT/RT (pressed past
+ *             half way), left/right stick click, Start, Back */
 typedef enum pfs_button {
     PFS_BTN_UP, PFS_BTN_DOWN, PFS_BTN_LEFT, PFS_BTN_RIGHT,
     PFS_BTN_A, PFS_BTN_B, PFS_BTN_START, PFS_BTN_SELECT,
+    PFS_BTN_X, PFS_BTN_Y,               /* left / top face buttons       */
+    PFS_BTN_L, PFS_BTN_R,               /* shoulder buttons (LB / RB)    */
+    PFS_BTN_L2, PFS_BTN_R2,             /* triggers (LT / RT) as buttons */
+    PFS_BTN_L3, PFS_BTN_R3,             /* stick clicks                  */
     PFS_BTN_COUNT
 } pfs_button;
 
 int pfs_button_down(pfs_button b);     /* held this frame              */
 int pfs_button_pressed(pfs_button b);  /* went down this frame         */
+
+/* Analog values from the gamepad (0 with no gamepad; the keyboard has no
+ * analog input, use the buttons for that). Sticks are -1..1, +x right and
+ * +y down (screen direction), with a round dead zone: inside it the stick
+ * reads 0, beyond it values rise smoothly from 0 to 1 at the rim, and the
+ * stick's length never exceeds 1. Triggers are 0 (released) .. 1. */
+typedef enum pfs_axis {
+    PFS_AXIS_LEFT_X, PFS_AXIS_LEFT_Y,
+    PFS_AXIS_RIGHT_X, PFS_AXIS_RIGHT_Y,
+    PFS_AXIS_L2, PFS_AXIS_R2,
+    PFS_AXIS_COUNT
+} pfs_axis;
+
+float pfs_pad_axis(pfs_axis a);
+/* Stick dead zone as a fraction of full tilt, 0..0.9 (default 0.2). */
+void  pfs_pad_set_deadzone(float dz);
+float pfs_pad_deadzone(void);
+/* 1 if a gamepad is in use, and its name ("" if none). */
+int         pfs_pad_connected(void);
+const char *pfs_pad_name(void);
 
 /* Raw keys use USB-HID scancodes (layout independent), same values as
  * SDL scancodes. A few common ones are named here. */

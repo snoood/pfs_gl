@@ -13,6 +13,8 @@ void scene_init(void)
     G.observer.visible = 1;
     G.ambient[0] = G.ambient[1] = G.ambient[2] = 1.0f;
     G.bright_scene = G.bright_ui = 1.0f;
+    G.pad_deadzone = 0.2f;
+    memset(G.axes, 0, sizeof G.axes);
 }
 
 void scene_shutdown(void)

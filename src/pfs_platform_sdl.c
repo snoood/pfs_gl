@@ -8,6 +8,7 @@
 /* Games define a plain main(); the engine owns SDL so no SDL2main. */
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -89,6 +90,32 @@ static int pad_axis(SDL_GameControllerAxis a, int sign)
     return sign < 0 ? v < -12000 : v > 12000;   /* dead zone ~37% */
 }
 
+static float pad_raw(SDL_GameControllerAxis a)
+{
+    if (!s_pad) return 0;
+    float v = SDL_GameControllerGetAxis(s_pad, a) / 32767.0f;
+    return v < -1 ? -1 : v > 1 ? 1 : v;
+}
+
+/* Round dead zone: below dz the stick reads 0; beyond, the length is
+ * rescaled from dz..1 to 0..1 (direction kept) and capped at 1. */
+static void pad_stick(SDL_GameControllerAxis ax, SDL_GameControllerAxis ay, float *x, float *y)
+{
+    float rx = pad_raw(ax), ry = pad_raw(ay), dz = G.pad_deadzone;
+    float m = sqrtf(rx * rx + ry * ry);
+    if (m <= dz || m == 0) { *x = *y = 0; return; }
+    float k = (m - dz) / (1 - dz);
+    if (k > 1) k = 1;
+    *x = rx / m * k; *y = ry / m * k;
+}
+
+const char *plat_pad_name(void)
+{
+    if (!s_pad) return NULL;
+    const char *n = SDL_GameControllerName(s_pad);
+    return n ? n : "gamepad";
+}
+
 void plat_poll(void)
 {
     memcpy(G.keys_prev, G.keys, sizeof G.keys);
@@ -124,7 +151,23 @@ void plat_poll(void)
     G.btn[PFS_BTN_B]      = K(X) || K(K) || pad_btn(SDL_CONTROLLER_BUTTON_B);
     G.btn[PFS_BTN_START]  = K(RETURN) || pad_btn(SDL_CONTROLLER_BUTTON_START);
     G.btn[PFS_BTN_SELECT] = K(TAB) || pad_btn(SDL_CONTROLLER_BUTTON_BACK);
+    G.btn[PFS_BTN_X]      = K(L) || pad_btn(SDL_CONTROLLER_BUTTON_X);
+    G.btn[PFS_BTN_Y]      = K(I) || pad_btn(SDL_CONTROLLER_BUTTON_Y);
+    G.btn[PFS_BTN_L]      = pad_btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+    G.btn[PFS_BTN_R]      = pad_btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
+    G.btn[PFS_BTN_L3]     = pad_btn(SDL_CONTROLLER_BUTTON_LEFTSTICK);
+    G.btn[PFS_BTN_R3]     = pad_btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
 #undef K
+
+    pad_stick(SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY,
+              &G.axes[PFS_AXIS_LEFT_X], &G.axes[PFS_AXIS_LEFT_Y]);
+    pad_stick(SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY,
+              &G.axes[PFS_AXIS_RIGHT_X], &G.axes[PFS_AXIS_RIGHT_Y]);
+    float lt = pad_raw(SDL_CONTROLLER_AXIS_TRIGGERLEFT), rt = pad_raw(SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+    G.axes[PFS_AXIS_L2] = lt > 0 ? lt : 0;
+    G.axes[PFS_AXIS_R2] = rt > 0 ? rt : 0;
+    G.btn[PFS_BTN_L2] = G.axes[PFS_AXIS_L2] >= 0.5f;   /* triggers count as pressed */
+    G.btn[PFS_BTN_R2] = G.axes[PFS_AXIS_R2] >= 0.5f;   /* past half way             */
 }
 
 void plat_swap(void) { SDL_GL_SwapWindow(s_window); }
