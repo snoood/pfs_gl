@@ -16,12 +16,14 @@
  *           N or Start cycles day/dusk/night, Space boom (its sound
  *           trigger flag shakes the screen), F flash,
  *           M music on/off, [ ] music volume, R reset gems,
- *           C swinging 3D view (camera look_at), P perspective on/off,
+ *           C swinging 3D view (camera look_at), V spin all the way
+ *           round (shows sprite backs and the observer), P perspective on/off,
  *           B fade to black and back, F11 or Alt+Enter full screen,
  *           F1 toggle help, Esc quit.
  * Options:  --auto (character wanders by itself), --tod 0|1|2 (day, dusk,
  *           night), --zoom Z (start zoom), --pack FILE, --no-music,
- *           --tilt (start in the swinging 3D view), --persp (start in
+ *           --tilt (start in the swinging 3D view), --spin (start
+ *           spinning round the hero), --persp (start in
  *           perspective), --fullscreen.
  *           Used for automated screenshots.
  */
@@ -45,7 +47,7 @@ typedef struct {
 
 typedef struct {
     /* options */
-    int auto_walk, start_tod, no_music, start_tilt, start_persp, fullscreen;
+    int auto_walk, start_tod, no_music, start_tilt, start_spin, start_persp, fullscreen;
     float start_zoom;
     const char *pack_path;
     /* assets (owned by the pack) */
@@ -67,7 +69,7 @@ typedef struct {
     float light_scale; /* point lights matter less in daylight */
     int show_help;
     float target_zoom;
-    int tilt;          /* C: swinging 3D view of the hero (look_at demo) */
+    int tilt;          /* 3D view (look_at demo): 0 off, 1 swing (C), 2 full spin (V) */
     float fade_target; /* B: fade to black and back (1 = shown, 0 = black) */
     float tilt_time;
 } demo;
@@ -146,6 +148,9 @@ static int load_assets(demo *d)
     d->boom = pfs_pack_sound(d->pack, "boom");   /* ... or by name        */
     /* Trigger flag: the boom's attack goes over 0.7 -> shake + flash. */
     pfs_sound_set_trigger(d->boom, 0.7f);
+    /* The observer: hotspot at the bottom centre of its face. It sits behind
+     * the camera, so it's only seen when the camera spins round (V). */
+    pfs_observer_set(pfs_pack_image(d->pack, "observer"), 20, 39);
     if (!d->hero[0] || !d->hero[1] || !d->hero[2] || !d->gem_frames || !d->tree || !d->rock)
         return -1;
     return 0;
@@ -257,9 +262,12 @@ static void demo_update(void *user, float dt)
     if (d->target_zoom > 3.375f) d->target_zoom = 3.375f;
 
     /* --- music controls */
-    if (pfs_key_pressed(PFS_KEY_C) || (d->start_tilt && !d->tilt && pfs_frame_count() < 2)) {
+    int first = pfs_frame_count() < 2 && !d->tilt;   /* start options, once */
+    int want = pfs_key_pressed(PFS_KEY_C) || (first && d->start_tilt) ? 1
+             : pfs_key_pressed(PFS_KEY_V) || (first && d->start_spin) ? 2 : 0;
+    if (want) {
         pfs_camera *c = pfs_camera_get();
-        d->tilt = !d->tilt;
+        d->tilt = d->tilt == want ? 0 : want;     /* same key again: back to normal */
         d->tilt_time = 0;
         if (d->tilt) {
             c->bounds_w = 0;              /* bounds are for 2D scrolling */
@@ -350,15 +358,23 @@ static void demo_update(void *user, float dt)
         /* Swing the camera's position side to side on an arc above the
          * hero, below and in front of them, and keep looking at them. */
         d->tilt_time += dt;
-        float a = 0.7f * sinf(d->tilt_time * 0.8f);       /* +-40 degrees */
+        /* C: swing +-40 degrees.  V: go all the way round (about 5 s per
+         * turn); past 90 degrees the camera sees the sprites' backs, and the
+         * observer easter egg, floating behind the camera, comes into view. */
+        float a = d->tilt == 2 ? d->tilt_time * 1.2f : 0.7f * sinf(d->tilt_time * 0.8f);
         cam->x = p->x + 800.0f * sinf(a);
-        cam->y = p->y + 700.0f;
+        cam->y = p->y + (d->tilt == 2 ? 300.0f : 700.0f);
         cam->z = 800.0f * cosf(a) + d->objects->z * PFS_LAYER_DEPTH;
         pfs_camera_look_at(p->x, p->y - 8, d->objects->z * PFS_LAYER_DEPTH);
     } else {
         cam->x += (p->x - cam->x) * 0.12f;
         cam->y += (p->y - 8 - cam->y) * 0.12f;
     }
+
+    /* --- the observer hovers over the hero (only visible from behind) */
+    pfs_observer *obs = pfs_observer_get();
+    obs->x = p->x;
+    obs->y = p->y - 24;
 
     /* --- clouds drift */
     d->clouds->offset_x += 6.0f * dt;
@@ -387,7 +403,7 @@ static void demo_update(void *user, float dt)
         pfs_window_size(&ww, &wh);
         pfs_debug_text(8, wh - 8 - 16 * 3, 0xd0d0d0, 0,
                        "move: arrows/WASD  run: X  zoom: Q/E  light: N  boom: Space  flash: F\n"
-                       "music: M  volume: [ ]  3D view: C  perspective: P  fade: B  reset: R\n"
+                       "music: M  volume: [ ]  3D view: C  spin: V  perspective: P  fade: B  reset: R\n"
                        "full screen: F11 or Alt+Enter  help: F1  quit: Esc");
     }
 }
@@ -400,6 +416,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--auto")) d.auto_walk = 1;
         else if (!strcmp(argv[i], "--no-music")) d.no_music = 1;
         else if (!strcmp(argv[i], "--tilt")) d.start_tilt = 1;
+        else if (!strcmp(argv[i], "--spin")) d.start_spin = 1;
         else if (!strcmp(argv[i], "--persp")) d.start_persp = 1;
         else if (!strcmp(argv[i], "--fullscreen")) d.fullscreen = 1;
         else if (!strcmp(argv[i], "--tod") && i + 1 < argc) d.start_tod = atoi(argv[++i]) % 3;

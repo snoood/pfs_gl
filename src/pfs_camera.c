@@ -85,6 +85,17 @@ int camera_plane_point(float sx, float sy, float pz, float *wx, float *wy)
     return 1;
 }
 
+int camera_sees_back(float pz)
+{
+    const pfs_camera *c = &G.camera;
+    if (is_persp(c)) return c->z < pz;    /* the eye is on the plane's back side */
+    /* Orthographic: every plane is seen from the same side, decided by the
+     * view direction's z (world view direction = R^T (0,0,-1), whose z is
+     * -R[2][2]); it points towards +z when looking at the backs. */
+    mat4 r = camera_rotation(c);
+    return -r.m[10] > 0;
+}
+
 pfs_camera *pfs_camera_get(void) { return &G.camera; }
 
 void pfs_camera_reset_view(void)

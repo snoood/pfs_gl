@@ -3,7 +3,8 @@
  *
  * Every frame:
  *   1. Bind the off-screen "virtual screen" (an FBO at virtual resolution).
- *   2. World pass (lit): background + sprite layers, sorted by z, through
+ *   2. World pass (lit): background + sprite layers, sorted by z (reversed,
+ *      sprites only, for planes seen from behind), through
  *      the camera's orthographic projection. Lighting is evaluated per
  *      pixel in the fragment shader (ambient + point lights).
  *   3. Effect layers (unlit), sorted by z, same camera.
@@ -323,7 +324,11 @@ static void draw_sprite(const pfs_sprite *s, const float lrgba[4], float z)
     quad(f->image->tex, x0, y0, x1, y1, z, u0, v0, u1, v1, rgba);
 }
 
-static void draw_sprite_layer(const pfs_layer *l)
+/* back = 1: the layer's plane is seen from behind. The quads are drawn
+ * anyway (no face culling), so each sprite shows its front image mirrored;
+ * the draw order within the layer is reversed so that what is in front
+ * from the front is behind from the back. */
+static void draw_sprite_layer(const pfs_layer *l, int back)
 {
     if (!l->sprite_count) return;
     float lrgba[4];
@@ -341,8 +346,23 @@ static void draw_sprite_layer(const pfs_layer *l)
         qsort(R.ssort, l->sprite_count, sizeof *R.ssort, cmp_sprite_y);
         list = R.ssort;
     }
-    for (int i = 0; i < l->sprite_count; i++)
-        draw_sprite(list[i], lrgba, l->z * PFS_LAYER_DEPTH);
+    int n = l->sprite_count;
+    for (int i = 0; i < n; i++)
+        draw_sprite(list[back ? n - 1 - i : i], lrgba, l->z * PFS_LAYER_DEPTH);
+}
+
+/* The observer: on plane z = camera z + PFS_OBSERVER_DISTANCE, facing -z
+ * (towards the scene). Only ever drawn among the planes seen from behind,
+ * so the texture is pre-mirrored horizontally to read the right way round
+ * after a yaw spin. */
+static void draw_observer(float pz)
+{
+    const pfs_observer *o = &G.observer;
+    const pfs_image *img = o->image;
+    float w = (float)img->w, h = (float)img->h;
+    float x0 = o->x - (w - o->hot_x), y0 = o->y - o->hot_y;
+    static const float white[4] = { 1, 1, 1, 1 };
+    quad(img->tex, x0, y0, x0 + w, y0 + h, pz, 1, 0, 0, 1, white);
 }
 
 static int cmp_layer_z(const void *a, const void *b)
@@ -376,6 +396,7 @@ static int gather(int (*want)(const pfs_layer *))
 
 static int is_world(const pfs_layer *l)  { return l->kind == PFS_LAYER_BACKGROUND || l->kind == PFS_LAYER_SPRITES; }
 static int is_effect(const pfs_layer *l) { return l->kind == PFS_LAYER_EFFECT; }
+static int is_scene(const pfs_layer *l)  { return is_world(l) || is_effect(l); }
 static int is_ui(const pfs_layer *l)     { return l->kind == PFS_LAYER_UI; }
 
 static void upload_lights(void)
@@ -443,25 +464,51 @@ void render_frame(void)
     /* Camera (orthographic or perspective; see pfs_camera.c) */
     mat4 world = camera_matrix();
 
-    /* 2. world pass: backgrounds + sprites, lit */
-    set_mvp(&world, 1, G.bright_scene);
+    /* 2-3. world layers (lit) then effect layers (unlit), each in z order:
+     * that is the order seen from the front. A plane seen from behind
+     * (camera_sees_back) is drawn in the reverse of that order, and only
+     * if it is a sprite layer: sprites show their mirrored front, while
+     * background and effect layers are culled so they don't hide the
+     * sprites. In orthographic every plane is on the same side; in
+     * perspective the two groups never overlap on screen (a view ray only
+     * meets planes on one side of the eye), so drawing the front-facing
+     * group first is correct. */
     upload_lights();
-    int n = gather(is_world);
-    for (int i = 0; i < n; i++) {
-        if (R.sorted[i]->kind == PFS_LAYER_BACKGROUND) draw_image_layer(R.sorted[i]);
-        else draw_sprite_layer(R.sorted[i]);
+    int n = gather(is_scene);
+    int lit = -1;
+    /* The observer belongs to the back group (it faces the scene), drawn
+     * where its plane falls in that group's far-to-near order. */
+    float obs_z = G.camera.z + PFS_OBSERVER_DISTANCE;
+    int obs_pending = G.observer.visible && G.observer.image && camera_sees_back(obs_z);
+    for (int back = 0; back < 2; back++) {
+        for (int k = 0; k < 2 * n; k++) {
+            /* front: world layers then effects, ascending z;  back: reversed */
+            int kk = back ? 2 * n - 1 - k : k;
+            const pfs_layer *l = R.sorted[kk % n];
+            if ((kk >= n) != (l->kind == PFS_LAYER_EFFECT)) continue;   /* wrong phase */
+            if (camera_sees_back(l->z * PFS_LAYER_DEPTH) != back) continue;
+            if (back && l->kind != PFS_LAYER_SPRITES) continue;          /* culled */
+            if (back && obs_pending && l->z * PFS_LAYER_DEPTH <= obs_z) {
+                if (lit != 0) { set_mvp(&world, 0, G.bright_scene); lit = 0; }
+                draw_observer(obs_z);
+                obs_pending = 0;
+            }
+            int want_lit = l->kind != PFS_LAYER_EFFECT;
+            if (want_lit != lit) { set_mvp(&world, want_lit, G.bright_scene); lit = want_lit; }
+            if (l->kind == PFS_LAYER_SPRITES) draw_sprite_layer(l, back);
+            else draw_image_layer(l);
+        }
     }
-
-    /* 3. effect layers, unlit */
-    set_mvp(&world, 0, G.bright_scene);
-    n = gather(is_effect);
-    for (int i = 0; i < n; i++) draw_image_layer(R.sorted[i]);
+    if (obs_pending) {                    /* no back-facing layer nearer than it */
+        if (lit != 0) set_mvp(&world, 0, G.bright_scene);
+        draw_observer(obs_z);
+    }
 
     /* 4. UI layers, screen space */
     mat4 ui = mat4_ortho(0, (float)R.vw, (float)R.vh, 0, -4096, 4096);
     set_mvp(&ui, 0, G.bright_ui);
     n = gather(is_ui);
-    for (int i = 0; i < n; i++) draw_sprite_layer(R.sorted[i]);
+    for (int i = 0; i < n; i++) draw_sprite_layer(R.sorted[i], 0);
     flush();
 
     /* 5. present to the window */

@@ -137,6 +137,17 @@ static int init(void *u)
         CHECK(pfs_camera_toggle_projection() == PFS_ORTHOGRAPHIC, "toggle switches back to orthographic");
     }
 
+    /* ---- observer */
+    {
+        pfs_observer *o = pfs_observer_get();
+        CHECK(o && o->image == NULL && o->visible == 1, "observer starts with no image, visible");
+        pfs_image *img = pfs_image_create(8, 4, NULL, 0);
+        CHECK(pfs_observer_set(img, 4, 3) == o && o->image == img && o->hot_x == 4 && o->hot_y == 3,
+              "observer_set sets image and hotspot");
+        pfs_image_free(img);
+        CHECK(o->image == NULL, "freeing the observer's image clears it");
+    }
+
     /* ---- brightness */
     CHECK(pfs_scene_brightness() == 1.0f && pfs_ui_brightness() == 1.0f, "brightness defaults to 1");
     pfs_set_brightness(0.25f);
@@ -182,6 +193,8 @@ static void update(void *u, float dt)
     static double t0;
     static int flagged[5];
     static float top[5];
+    static int m1_flagged[4];
+    static float m1_top[4];
 
     if (stage == 0) {                       /* looping for ~0.8 s */
         double pos = pfs_music_position();
@@ -263,6 +276,34 @@ static void update(void *u, float dt)
             pfs_sound_play(sfx[2], 1);
             pfs_sound_free(sfx[2]);         /* free while playing must be safe */
             CHECK(pfs_sound_play(NULL, 0) == -1, "play(NULL) fails cleanly");
+
+            /* Same threshold sounds again at master volume 0: flags and
+             * levels must be identical to the run at master 1. */
+            CHECK(pfs_master_volume() == 1.0f, "master volume defaults to 1");
+            pfs_set_master_volume(0.0f);
+            CHECK(pfs_master_volume() == 0.0f, "master volume set to 0");
+            for (int i = 0; i < 4; i++) {
+                m1_flagged[i] = flagged[i]; m1_top[i] = top[i];
+                flagged[i] = 0; top[i] = 0;
+                if (i != 2) pfs_sound_play(sfx[i], 0);   /* sfx[2] was freed above */
+            }
+            stage = 5;
+            t0 = t;
+        }
+    } else if (stage == 5) {
+        for (int i = 0; i < 4; i++) {
+            if (i == 2) continue;
+            if (pfs_sound_triggered(sfx[i])) flagged[i]++;
+            if (pfs_sound_level(sfx[i]) > top[i]) top[i] = pfs_sound_level(sfx[i]);
+        }
+        if (t - t0 > 0.4) {
+            CHECK(flagged[0] == m1_flagged[0] && flagged[1] == m1_flagged[1] && flagged[3] == m1_flagged[3],
+                  "master 0: same trigger flags as master 1 (%d %d %d vs %d %d %d)",
+                  flagged[0], flagged[1], flagged[3], m1_flagged[0], m1_flagged[1], m1_flagged[3]);
+            CHECK(top[0] == m1_top[0] && top[1] == m1_top[1] && top[3] == m1_top[3],
+                  "master 0: same sound levels as master 1 (%.5f vs %.5f)", top[0], m1_top[0]);
+            pfs_set_master_volume(2.0f);
+            CHECK(pfs_master_volume() == 1.0f, "master volume clamps to 0..1");
             pfs_quit();
         }
     }

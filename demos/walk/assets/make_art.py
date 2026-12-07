@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Generate the walk demo's PNG art (sheet.png, ground.png, clouds.png).
+"""Generate the walk demo's PNG art (sheet.png, ground.png, clouds.png,
+observer.png).
 
 Stand-in for an artist: the sprites are pixel art written as strings, the
 ground and cloud shadows are procedural. The PNGs are committed; rerun
@@ -113,9 +114,64 @@ def clouds(rng, s=192):
     return img
 
 
+FONT3x5 = {   # just enough letters for the observer's greeting
+    'H': ["X.X", "X.X", "XXX", "X.X", "X.X"],
+    'E': ["XXX", "X..", "XX.", "X..", "XXX"],
+    'Y': ["X.X", "X.X", ".X.", ".X.", ".X."],
+    '!': [".X.", ".X.", ".X.", "...", ".X."],
+}
+
+
+def observer():
+    # The easter egg: a big pale face watching from behind the camera, with
+    # a speech bubble on its right so it's obvious it reads the right way
+    # round. Hotspot (used by the demo): bottom centre of the face, (20, 39).
+    w, h = 64, 40
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    def px(x, y, c):
+        if 0 <= x < w and 0 <= y < h:
+            img.putpixel((x, y), PAL[c] + (255,))
+    cx, cy, r = 20, 21, 18
+    for y in range(h):
+        for x in range(40):
+            d = math.hypot(x - cx + 0.5, y - cy + 0.5)
+            if d < r - 1.2:
+                px(x, y, 'w' if (x - cx) * 0.6 + (y - cy) < -13 else 's')
+            elif d < r:
+                px(x, y, 'k')
+    for ex in (cx - 7, cx + 7):                 # eyes, looking down at the scene
+        for y in range(cy - 8, cy + 2):
+            for x in range(ex - 4, ex + 4):
+                d = math.hypot(x - ex + 0.5, (y - cy + 3.5) * 0.8)
+                if d < 3.4:
+                    px(x, y, 'w' if d < 2.6 else 'k')
+        for y in range(cy - 2, cy + 1):
+            for x in range(ex - 1, ex + 1):
+                px(x, y, 'k')
+    for x in range(cx - 5, cx + 6):             # grin
+        px(x, cy + 8 + (1 if abs(x - cx) < 4 else 0), 'k')
+    # speech bubble with "HEY!" to the right
+    bx0, by0, bx1, by1 = 41, 2, 63, 12
+    for y in range(by0, by1 + 1):
+        for x in range(bx0, bx1 + 1):
+            edge = x in (bx0, bx1) or y in (by0, by1)
+            px(x, y, 'k' if edge else 'w')
+    for i in range(3):                          # tail towards the face
+        px(bx0 + 2 - i, by1 + 1 + i, 'k')
+    x = bx0 + 3
+    for ch in "HEY!":
+        for j, row in enumerate(FONT3x5[ch]):
+            for i, c in enumerate(row):
+                if c == 'X':
+                    px(x + i, by0 + 3 + j, 'd')
+        x += 4
+    return img
+
+
 if __name__ == "__main__":
     rng = random.Random(1234)
-    for name, im in (("sheet", sheet()), ("ground", ground(rng)), ("clouds", clouds(rng))):
+    for name, im in (("sheet", sheet()), ("ground", ground(rng)), ("clouds", clouds(rng)),
+                     ("observer", observer())):
         path = os.path.join(HERE, name + ".png")
         im.save(path, optimize=True)
         print("wrote", path, im.size)

@@ -11,7 +11,9 @@
  *
  * Sound effects are decoded whole at load time and converted once to the
  * device format; up to PFS_SOUND_VOICES instances are mixed on top of the
- * music:   music x music volume  +  sum(sound x its volume)  -> clamp.
+ * music:  (music x music volume + sum(sound x its volume)) x master -> clamp.
+ * The master volume is applied last, after every level and trigger has
+ * been measured, so it never changes them.
  *
  * Trigger flags: each sound keeps a "peak map" (for every device frame of
  * the converted sample, the loudest original sample value that maps to
@@ -64,6 +66,7 @@ static struct {
     size_t pcm_pos;
     SDL_AudioStream *stream;
     float volume;
+    float master;              /* master volume: final mix only, never triggers */
     float level;
     uint64_t out_frames;       /* device frames delivered for this track */
     float chunk[CHUNK_FRAMES * 8];
@@ -200,8 +203,12 @@ static void SDLCALL mix(void *userdata, Uint8 *out, int len)
     float *f = (float *)out;
     int n = len / (int)sizeof(float);
     mix_music(f, len);
-    mix_sounds(f, n / A.spec.channels, A.spec.channels);
-    for (int i = 0; i < n; i++) f[i] = f[i] > 1.0f ? 1.0f : f[i] < -1.0f ? -1.0f : f[i];
+    mix_sounds(f, n / A.spec.channels, A.spec.channels);   /* triggers measured in here */
+    float m = A.master;
+    for (int i = 0; i < n; i++) {
+        float v = f[i] * m;          /* master last: it can't affect levels or flags */
+        f[i] = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
+    }
 }
 
 void audio_tick(void)
@@ -221,6 +228,7 @@ void audio_init(void)
 {
     memset(&A, 0, sizeof A);
     A.volume = 1.0f;
+    A.master = 1.0f;
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
         fprintf(stderr, "pfs: audio disabled (%s)\n", SDL_GetError());
         return;
@@ -385,6 +393,17 @@ void pfs_music_set_volume(float v)
 }
 
 float pfs_music_volume(void) { return A.volume; }
+
+void pfs_set_master_volume(float v)
+{
+    if (v < 0) v = 0;
+    if (v > 1) v = 1;
+    lock();
+    A.master = v;
+    unlock();
+}
+
+float pfs_master_volume(void) { return A.master; }
 float pfs_music_level(void)  { return A.cur ? A.level : 0.0f; }
 
 double pfs_music_position(void)

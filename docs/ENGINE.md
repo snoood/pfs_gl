@@ -350,7 +350,9 @@ independent of zoom.
 
 With `PFS_REPEAT_X/Y` the image tiles endlessly in that direction, which
 needs an image made with `PFS_IMAGE_REPEAT`. Animate `offset_x/y` to make
-it drift. **`PFS_SORT_Y`** on a sprite layer draws sprites in order of
+it drift. A background or effect layer's image can be swapped at any time
+with `layer->image = other;` (it takes effect the next frame; use an
+image with `PFS_IMAGE_REPEAT` if the layer repeats). **`PFS_SORT_Y`** on a sprite layer draws sprites in order of
 their `y` so that things lower on the screen overlap things above them.
 
 ### Camera
@@ -439,12 +441,59 @@ Things to know:
   Set `bounds_w = 0` while moving the camera around in 3D.
 * Layers are flat planes, so tilted views show sprites foreshortened
   along with the ground (they're not turned to face the camera).
-* Past 90° of yaw or pitch you're looking at the planes from behind. The
-  engine doesn't yet reverse the draw order or mirror sprites for that
-  (see DEVELOPMENT_NOTES roadmap).
+* **Seen from behind.** Layers face +z, towards the default camera. When
+  the camera looks at a plane from its back, sprites on it show their
+  front image **mirrored** (the same quad seen from the other side, so it
+  costs nothing extra). They're drawn in the reverse order, so whatever
+  was in front from the front is behind from the back. **Background and
+  effect layers seen from behind are not drawn**, so they don't hide the
+  sprites; you see the clear colour instead. This is decided from the
+  geometry, not from fixed yaw angles. In orthographic, the view
+  direction decides: it applies past 90° of yaw from straight-on, past
+  90° of pitch, or any mix, from whatever orientation you started. In
+  perspective, each plane is judged separately: a plane is seen from
+  behind when the camera's `z` is below it. So a camera at `z = -1024`
+  looking up at the scene sees every sprite's back, while one between two
+  planes sees the lower one's front and the upper one's back.
 * Background and effect layers are drawn over the whole area of their
   plane the screen covers, however the camera is turned. Parallax
   (`scroll_x/y`) is measured from the point seen at the screen centre.
+
+### The observer (easter egg)
+
+One static image floats `PFS_OBSERVER_DISTANCE` (1024) world units behind
+the camera, on the plane `z = camera z + 1024`. That's further along +z,
+the side the camera normally looks from. In normal play it's behind the
+camera and never drawn. It only appears when the camera looks at the
+scene from behind (see *Seen from behind* above): spin round the hero and
+there it is, watching.
+
+```c
+/* init: image and hotspot (in image pixels) */
+pfs_observer *obs = pfs_observer_set(pfs_pack_image(pack, "observer"), 20, 39);
+
+/* update: position it like a sprite (world x, y of its hotspot) */
+obs->x = hero->x;
+obs->y = hero->y - 24;
+
+obs->image = pfs_pack_image(pack, "observer_2");   /* swap the image any time */
+obs->visible = 0;                                  /* or hide it */
+```
+
+* The whole image is shown: no frames or animation. Swap `image` to
+  change it.
+* It's drawn behind the sprites (in its plane's depth order) and unlit.
+  Scene brightness still applies, so it fades with everything else.
+* It's the right way round when you've spun round by **yaw** (the image is
+  pre-mirrored because it's seen from behind). After a 180° pitch instead,
+  it shows upside-down like everything else.
+* Because its plane is far from the sprites' planes, it shifts across the
+  screen as the camera turns, like any distant object. It's centred
+  behind its x, y when the camera faces straight back (180°).
+* Freeing its image clears `obs->image`, so a stale image is never drawn.
+
+The walk demo's **V** key spins the camera all the way round the hero,
+and the observer appears around 180°.
 
 ### Lighting
 
@@ -478,7 +527,8 @@ frames together on sheets keeps the number of draw calls low.
 
 1. **Virtual screen** – bind the off-screen framebuffer (virtual
    resolution), clear to `clear_color` × scene brightness.
-2. **World pass (lit)** – camera matrix = projection (orthographic or
+2. **World pass (lit)** – planes seen from behind are drawn in reverse
+   order, sprite layers only (see §4 Camera). Camera matrix = projection (orthographic or
    perspective, with zoom) × roll × pitch × yaw × translate(−camera
    position) (`camera_matrix()` in `pfs_camera.c`). Draw background and sprite layers in
    z order. Lighting is applied per pixel in this pass ("apply lighting"
@@ -740,7 +790,32 @@ peak-map value × volume. At the start of every frame (just before
 
 ---
 
+### Master volume
+
+```c
+pfs_set_master_volume(0.5f);   /* 0..1, default 1: everything you hear */
+float v = pfs_master_volume();
+```
+
+The master volume scales the final mix (music and all sounds) and is
+meant for the player's volume setting. It's applied **last**, after
+every level and trigger has been measured. It never affects
+`pfs_sound_triggered()`, `pfs_sound_level()` or `pfs_music_level()`: a
+sound triggers on exactly the same frames at master 0 as at master 1, so
+gameplay doesn't change with the player's volume. (Each sound's own
+volume does count towards its trigger, as described above.) The test
+suite checks this: the same sounds give identical flags and levels at
+both settings.
+
+The full mix is:
+
+```
+out = clamp((music x music volume + sum(sound x its volume)) x master)
+```
+
+---
+
 ## 13. Not built yet
 
-See `DEVELOPMENT_NOTES.md` → *Roadmap* for the current list: image fonts, the observer easter egg, and
+See `DEVELOPMENT_NOTES.md` → *Roadmap* for the current list: image fonts, and
 more.

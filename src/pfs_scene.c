@@ -10,6 +10,7 @@ void scene_init(void)
     G.camera.x = G.cfg.virtual_width * 0.5f;
     G.camera.y = G.cfg.virtual_height * 0.5f;
     G.camera.z = PFS_CAMERA_Z;
+    G.observer.visible = 1;
     G.ambient[0] = G.ambient[1] = G.ambient[2] = 1.0f;
     G.bright_scene = G.bright_ui = 1.0f;
 }
@@ -150,6 +151,16 @@ int pfs_sprite_overlap(const pfs_sprite *a, const pfs_sprite *b)
 }
 
 /* ---------------------------------------------------------- camera/light */
+
+pfs_observer *pfs_observer_get(void) { return &G.observer; }
+
+pfs_observer *pfs_observer_set(pfs_image *img, float hot_x, float hot_y)
+{
+    G.observer.image = img;
+    G.observer.hot_x = hot_x;
+    G.observer.hot_y = hot_y;
+    return &G.observer;
+}
 
 
 void pfs_set_ambient(uint32_t color, float level)

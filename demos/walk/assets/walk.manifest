@@ -5,6 +5,7 @@
 image  sheet   sheet.png                 # all sprites, 16x16 cells
 image  ground  ground.png  repeat        # tiles under the whole world
 image  clouds  clouds.png  repeat        # translucent cloud shadows
+image  observer observer.png             # the easter egg (pfs_observer_set)
 
 # --- player walk cycles: stand, step L, stand, step R ----------------------
 #      set          image  cell   hot   cells (col,row)

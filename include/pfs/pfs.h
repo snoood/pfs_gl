@@ -330,6 +330,36 @@ int  pfs_camera_look_at(float x, float y, float z);
 int  pfs_camera_project(float x, float y, float z, float *screen_x, float *screen_y);
 
 /* ------------------------------------------------------------------ */
+/* Observer (the easter egg)                                           */
+/* ------------------------------------------------------------------ */
+
+/* One static image floating PFS_OBSERVER_DISTANCE world units behind the
+ * camera (on the plane z = camera z + 1024, i.e. further along +z, the
+ * side the camera normally looks from). Looking at the scene normally it
+ * is behind the camera and never drawn. It only comes into view when the
+ * camera looks at the scene from behind (e.g. spun round past 90 degrees,
+ * see "Seen from behind" in docs/ENGINE.md): it is drawn behind the
+ * sprites, the right way round for a yaw spin, unlit (scene brightness
+ * still applies).
+ *
+ * x and y are world coordinates of its hotspot; set them in update() like
+ * a sprite's. hot_x/hot_y is the hotspot in image pixels. Swap the image
+ * at any time, like a background layer's. */
+#define PFS_OBSERVER_DISTANCE 1024.0f
+
+typedef struct pfs_observer {
+    pfs_image *image;      /* the whole image is shown; NULL = none (default) */
+    float x, y;            /* world position of the hotspot                   */
+    float hot_x, hot_y;    /* hotspot, in image pixels from the top-left      */
+    int   visible;         /* default 1                                       */
+} pfs_observer;
+
+/* Set the observer's image and hotspot (x, y and visible are kept) and
+ * return it. pfs_observer_get() returns the same object. */
+pfs_observer *pfs_observer_set(pfs_image *img, float hot_x, float hot_y);
+pfs_observer *pfs_observer_get(void);
+
+/* ------------------------------------------------------------------ */
 /* Lighting                                                            */
 /* ------------------------------------------------------------------ */
 
@@ -386,6 +416,18 @@ void pfs_debug_text(float x, float y, uint32_t color, float scale, const char *f
 
 /* Save the next presented frame to a binary PPM file (for tests/docs). */
 void pfs_screenshot(const char *path);
+
+/* ------------------------------------------------------------------ */
+/* Master volume                                                       */
+/* ------------------------------------------------------------------ */
+
+/* Scales everything you hear (music and sounds), 0..1, default 1 - e.g.
+ * the player's volume setting. It is applied after everything else, so
+ * it never affects sound trigger flags, pfs_sound_level() or
+ * pfs_music_level(): a sound triggers exactly the same at master 0 as at
+ * master 1. */
+void  pfs_set_master_volume(float volume);
+float pfs_master_volume(void);
 
 /* ------------------------------------------------------------------ */
 /* Music                                                               */

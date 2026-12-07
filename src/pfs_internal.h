@@ -36,6 +36,7 @@ typedef struct pfs_engine {
     pfs_layer **layers;
     int layer_count, layer_cap;
     pfs_camera camera;
+    pfs_observer observer;
     pfs_light lights[PFS_MAX_LIGHTS];
     uint8_t light_used[PFS_MAX_LIGHTS];
     float ambient[3];
@@ -93,6 +94,10 @@ void scene_tick(float dt);     /* animations, camera clamp */
  * that ray never meets the plane (edge-on, or the plane is behind). */
 #include "pfs_math.h"
 mat4 camera_matrix(void);
+/* 1 if the camera sees plane z = pz from behind (layers face +z). Decided
+ * from the geometry, not from yaw thresholds, so any yaw/pitch/roll and
+ * either projection work. */
+int  camera_sees_back(float pz);
 int  camera_plane_point(float sx, float sy, float pz, float *wx, float *wy);
 void scene_shutdown(void);
 

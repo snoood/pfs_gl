@@ -107,7 +107,8 @@ To make an OGG from a WAV: `oggenc -q 4 -o out.ogg in.wav` (from
 `demos/walk/assets/` holds the committed source assets plus the scripts
 that produced them:
 
-* `make_art.py` writes `sheet.png`, `ground.png` and `clouds.png`
+* `make_art.py` writes `sheet.png`, `ground.png`, `clouds.png` and
+  `observer.png` (the easter egg, see ENGINE.md)
   (pixel art from strings, plus procedural ground and cloud shadows).
   Needs Pillow.
 * `make_music.py` synthesises `theme.ogg`, an original 17-second
