@@ -1,0 +1,163 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SDL2_VERSION: "2.32.10"
+
+jobs:
+  linux:
+    name: Linux (${{ matrix.cc }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake libsdl2-dev xvfb xauth libgl1-mesa-dri libglx-mesa0 ${{ matrix.cc }}
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DPFS_WERROR=ON
+          -DPFS_TEST_VIDEO_DRIVER=x11
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Test (software OpenGL on a virtual display)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir build --output-on-failure
+
+      - name: Upload build
+        if: matrix.cc == 'gcc'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pfs_gl-linux
+          path: bin/
+          if-no-files-found: error
+
+      - name: Build game (Debug and Release)
+        run: |
+          for t in Debug Release; do
+            d=game/pfs/build/${t,,}
+            cmake -S game/pfs -B $d -DCMAKE_BUILD_TYPE=$t \
+              -DCMAKE_C_COMPILER=${{ matrix.cc }} -DPFS_WERROR=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+            cmake --build $d -j
+          done
+
+      - name: Run game (5 s smoke test, Release)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          SDL_AUDIODRIVER: dummy
+        # Still running when timeout stops it (exit 124) = init succeeded.
+        run: |
+          set +e
+          xvfb-run -a -s "-screen 0 1280x1024x24" timeout 5 game/pfs/bin/release/pfs
+          rc=$?
+          if [ $rc -ne 124 ]; then echo "game exited early with code $rc"; exit 1; fi
+
+      - name: Upload game
+        if: matrix.cc == 'gcc'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pfs-game-linux
+          path: game/pfs/bin/release/
+          if-no-files-found: error
+
+  windows:
+    name: Windows (MSVC)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download SDL2 development package
+        shell: pwsh
+        run: |
+          $url = "https://github.com/libsdl-org/SDL/releases/download/release-$env:SDL2_VERSION/SDL2-devel-$env:SDL2_VERSION-VC.zip"
+          Invoke-WebRequest -Uri $url -OutFile sdl2.zip
+          Expand-Archive sdl2.zip -DestinationPath "$env:RUNNER_TEMP\sdl2"
+          "SDL2_DIR=$env:RUNNER_TEMP\sdl2\SDL2-$env:SDL2_VERSION\cmake" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DSDL2_DIR="%SDL2_DIR%"
+        shell: cmd
+
+      - name: Build
+        run: cmake --build build --config Release -j
+
+      - name: Test (no GPU tests)
+        run: ctest --test-dir build -C Release -LE gpu --output-on-failure
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: pfs_gl-windows-x64
+          path: bin/
+          if-no-files-found: error
+
+      - name: Configure game
+        run: cmake -S game/pfs -B game/pfs/build -A x64 -DSDL2_DIR="%SDL2_DIR%"
+        shell: cmd
+
+      - name: Build game
+        run: cmake --build game/pfs/build --config Release -j
+
+      - name: Upload game
+        uses: actions/upload-artifact@v4
+        with:
+          name: pfs-game-windows-x64
+          path: game/pfs/bin/release/
+          if-no-files-found: error
+
+  macos:
+    name: macOS
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install sdl2
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Test (no GPU tests)
+        run: ctest --test-dir build -LE gpu --output-on-failure
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: pfs_gl-macos-arm64
+          path: bin/
+          if-no-files-found: error
+
+      - name: Build game
+        run: |
+          cmake -S game/pfs -B game/pfs/build/release -DCMAKE_BUILD_TYPE=Release
+          cmake --build game/pfs/build/release -j
+
+      - name: Upload game
+        uses: actions/upload-artifact@v4
+        with:
+          name: pfs-game-macos-arm64
+          path: game/pfs/bin/release/
+          if-no-files-found: error
