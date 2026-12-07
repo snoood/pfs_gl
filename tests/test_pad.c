@@ -1,6 +1,9 @@
 /* test_pad.c - gamepad input, end to end: plugs in an SDL virtual game
  * controller, sets its buttons and axes, and checks what the engine
  * reports through pfs_button_*, pfs_pad_axis and pfs_pad_*. */
+/* Plain main(), like the engine: without this SDL.h renames main to
+ * SDL_main and MSVC finds no entry point (LNK2019). */
+#define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <math.h>
 #include <stdio.h>

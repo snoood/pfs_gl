@@ -1,3 +1,22 @@
+# Build and test pfs_gl on Linux, Windows and macOS.
+#
+# Linux runs every test. The rendering/audio test ("gpu" label) runs on a
+# virtual X display with Mesa's software OpenGL, because CI machines have no
+# GPU. Windows and macOS CI machines have no usable OpenGL 3.3, so there the
+# GPU test is skipped and covered by manual testing; everything else is
+# built and tested.
+#
+# Each run uploads the built bin/ folder per platform (Actions run page ->
+# Artifacts), ready to download and try: demo_walk, pfs_pack, walk.pfs
+# (and SDL2.dll on Windows).
+#
+# The game (game/pfs, its own CMake project that pulls the engine in) is
+# built on every platform too, so an engine change that breaks it fails
+# here: Release everywhere, Debug as well on Linux (warnings are errors
+# there). Linux also starts the Release build for a few seconds to check
+# that init (pack loading) succeeds. Its bin/release is uploaded as
+# pfs-game-<platform>.
+
 name: build
 
 on:
@@ -127,7 +146,7 @@ jobs:
 
   macos:
     name: macOS
-    runs-on: macos-14
+    runs-on: macos-15  # macos-14 image retired 2026-11-02
     steps:
       - uses: actions/checkout@v4
 
