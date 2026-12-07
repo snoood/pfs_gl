@@ -12,6 +12,7 @@
 struct pfs_image {
     GLuint tex;
     int w, h, flags;
+    uint8_t *px;               /* CPU copy (RGBA), read back on first paint */
     struct pfs_image *next;    /* engine-wide list for cleanup */
 };
 

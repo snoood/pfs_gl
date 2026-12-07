@@ -48,6 +48,7 @@ typedef ptrdiff_t     GLintptr;
 #define GL_SCISSOR_TEST           0x0C11
 #define GL_UNPACK_ALIGNMENT       0x0CF5
 #define GL_PACK_ALIGNMENT         0x0D05
+#define GL_UNPACK_ROW_LENGTH      0x0CF2
 #define GL_TEXTURE_2D             0x0DE1
 #define GL_UNSIGNED_BYTE          0x1401
 #define GL_UNSIGNED_SHORT         0x1403
@@ -103,6 +104,7 @@ typedef ptrdiff_t     GLintptr;
     X(void,   glTexParameteri,    (GLenum target, GLenum p, GLint v)) \
     X(void,   glTexImage2D,       (GLenum target, GLint level, GLint ifmt, GLsizei w, GLsizei h, GLint border, GLenum fmt, GLenum type, const void *px)) \
     X(void,   glTexSubImage2D,    (GLenum target, GLint level, GLint x, GLint y, GLsizei w, GLsizei h, GLenum fmt, GLenum type, const void *px)) \
+    X(void,   glGetTexImage,      (GLenum target, GLint level, GLenum fmt, GLenum type, void *px)) \
     X(GLuint, glCreateShader,     (GLenum type)) \
     X(void,   glShaderSource,     (GLuint s, GLsizei n, const GLchar *const *src, const GLint *len)) \
     X(void,   glCompileShader,    (GLuint s)) \
@@ -165,6 +167,7 @@ PFS_GL_FUNCS(PFS_GL_DECLARE)
 #define glTexParameteri pfsgl_glTexParameteri
 #define glTexImage2D pfsgl_glTexImage2D
 #define glTexSubImage2D pfsgl_glTexSubImage2D
+#define glGetTexImage pfsgl_glGetTexImage
 #define glCreateShader pfsgl_glCreateShader
 #define glShaderSource pfsgl_glShaderSource
 #define glCompileShader pfsgl_glCompileShader

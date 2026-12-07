@@ -14,7 +14,9 @@
  *
  * Controls: arrows/WASD/d-pad move, X/K/B-button run, Q/E zoom,
  *           N or Start cycles day/dusk/night, Space boom (its sound
- *           trigger flag shakes the screen), F flash,
+ *           trigger flag shakes the screen; it leaves a scorch mark
+ *           painted into a decal layer), T stamps the hero
+ *           into the decal layer, F flash,
  *           M music on/off, [ ] music volume, R reset gems,
  *           C swinging 3D view (camera look_at), V spin all the way
  *           round (shows sprite backs and the observer), P perspective on/off,
@@ -57,7 +59,7 @@ typedef struct {
     pfs_music *theme;
     pfs_sound *chime, *boom;
     /* scene */
-    pfs_layer *ground, *objects, *clouds, *ui;
+    pfs_layer *ground, *decals, *objects, *clouds, *ui;
     pfs_sprite *player, *ui_gems[NUM_GEMS];
     pfs_sprite *solids[MAX_SOLIDS];
     int solid_count;
@@ -163,6 +165,14 @@ static int demo_init(void *user)
 
     /* Layers. z orders within a group; groups are drawn world -> effect -> UI. */
     d->ground = pfs_layer_background(0, pfs_pack_image(d->pack, "ground"), PFS_REPEAT_X | PFS_REPEAT_Y);
+    /* Scorch marks: a transparent world-sized image on the same plane,
+     * drawn just after the ground (same z keeps creation order). Painting
+     * the ground itself would repeat the mark on every copy of its tile. */
+    {
+        uint8_t *clear = calloc((size_t)WORLD_W * WORLD_H, 4);
+        d->decals = pfs_layer_background(0, pfs_image_create(WORLD_W, WORLD_H, clear, 0), 0);
+        free(clear);
+    }
     d->objects = pfs_layer_sprites(1, PFS_SORT_Y);
     d->clouds = pfs_layer_effect(0, pfs_pack_image(d->pack, "clouds"), PFS_REPEAT_X | PFS_REPEAT_Y);
     d->clouds->scroll_x = d->clouds->scroll_y = 1.15f;   /* a touch of parallax */
@@ -249,7 +259,22 @@ static void demo_update(void *user, float dt)
     }
     /* Space plays the boom; the screen shake comes from its trigger flag,
      * i.e. when the sample actually gets loud, not when the key is hit. */
-    if (pfs_key_pressed(PFS_KEY_SPACE)) pfs_sound_play(d->boom, 0);
+    /* It also scorches the ground under the hero: painted into the decal
+     * layer's image, so the mark stays for the rest of the run. */
+    if (pfs_key_pressed(PFS_KEY_SPACE)) {
+        pfs_sound_play(d->boom, 0);
+        pfs_layer_paint_circle(d->decals, p->x, p->y, 11, 0x1a1c2c50);
+        pfs_layer_paint_circle(d->decals, p->x, p->y, 7, 0x1a1c2c70);
+        pfs_layer_paint_circle(d->decals, p->x, p->y, 3, 0x3b2a2090);
+    }
+    /* T stamps a faded copy of the hero (current frame and facing) into
+     * the decal layer, where it stays. */
+    if (pfs_key_pressed(PFS_KEY_T)) {
+        float a = p->alpha;
+        p->alpha = 0.45f;
+        pfs_layer_paint_sprite(d->decals, p);
+        p->alpha = a;
+    }
     if (pfs_sound_triggered(d->boom)) {
         pfs_fx_shake(4, 0.4f);
         pfs_fx_flash(0xffd0a0, 0.35f, 0.15f);
@@ -402,7 +427,7 @@ static void demo_update(void *user, float dt)
         int ww, wh;
         pfs_window_size(&ww, &wh);
         pfs_debug_text(8, wh - 8 - 16 * 3, 0xd0d0d0, 0,
-                       "move: arrows/WASD  run: X  zoom: Q/E  light: N  boom: Space  flash: F\n"
+                       "move: arrows/WASD  run: X  zoom: Q/E  light: N  boom: Space  stamp: T  flash: F\n"
                        "music: M  volume: [ ]  3D view: C  spin: V  perspective: P  fade: B  reset: R\n"
                        "full screen: F11 or Alt+Enter  help: F1  quit: Esc");
     }

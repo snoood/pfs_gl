@@ -148,6 +148,109 @@ static int init(void *u)
         CHECK(o->image == NULL, "freeing the observer's image clears it");
     }
 
+    /* ---- painting */
+    {
+        static uint8_t clear[16 * 16 * 4];
+        pfs_image *img = pfs_image_create(16, 16, clear, 0);
+        pfs_image_paint_circle(img, 8, 8, 3, 0xFF0000FF);
+        CHECK(pfs_image_pixel(img, 8, 8) == 0xFF0000FF && pfs_image_pixel(img, 6, 6) == 0xFF0000FF,
+              "opaque circle paints its inside");
+        CHECK(pfs_image_pixel(img, 4, 8) == 0 && pfs_image_pixel(img, 5, 5) == 0 &&
+              pfs_image_pixel(img, 11, 8) == 0, "pixels with centres outside the radius are untouched");
+        pfs_image_paint_circle(img, 8, 8, 1, 0x0000FF80);
+        CHECK(pfs_image_pixel(img, 8, 8) == 0x7F0080FF, "half-alpha blue over red blends (%08X)",
+              pfs_image_pixel(img, 8, 8));
+        pfs_image_paint_circle(img, 2, 2, 1, 0x00FF0080);
+        CHECK(pfs_image_pixel(img, 2, 2) == 0x00FF0080, "half-alpha onto transparent keeps colour (%08X)",
+              pfs_image_pixel(img, 2, 2));
+        pfs_image_paint_circle(img, 0, 0, 4, 0xFFFFFFFF);
+        CHECK(pfs_image_pixel(img, 15, 15) == 0, "non-repeating image does not wrap");
+        pfs_image_paint_circle(img, 8, 8, 2, 0x00000000);
+        CHECK(pfs_image_pixel(img, 8, 8) == 0x7F0080FF, "zero alpha paints nothing");
+        pfs_image_free(img);
+
+        pfs_image *tile = pfs_image_create(16, 16, clear, PFS_IMAGE_REPEAT);
+        pfs_image_paint_circle(tile, 0, 0, 2, 0x112233FF);
+        CHECK(pfs_image_pixel(tile, 15, 15) == 0x112233FF && pfs_image_pixel(tile, 0, 0) == 0x112233FF &&
+              pfs_image_pixel(tile, -1, -1) == 0x112233FF, "repeating image wraps across edges");
+
+        pfs_layer *l = pfs_layer_background(-5, tile, 0);
+        l->offset_x = 100; l->offset_y = 50;
+        float ix, iy;
+        CHECK(pfs_layer_image_point(l, 104, 52, &ix, &iy) && fabsf(ix - 4) < 1e-3f && fabsf(iy - 2) < 1e-3f,
+              "layer world point maps to image pixels (%.2f, %.2f)", ix, iy);
+        pfs_layer_paint_circle(l, 104, 52, 1, 0xABCDEFFF);
+        CHECK(pfs_image_pixel(tile, 4, 2) == 0xABCDEFFF && pfs_image_pixel(tile, 3, 1) == 0xABCDEFFF &&
+              pfs_image_pixel(tile, 5, 2) == 0, "layer paint lands at the world point");
+        pfs_layer *s = pfs_layer_sprites(-4, 0);
+        CHECK(!pfs_layer_image_point(s, 0, 0, &ix, &iy), "sprite layers have no paintable image");
+        pfs_layer_free(s);
+        pfs_layer_free(l);
+        pfs_image_free(tile);
+    }
+
+    /* ---- painting sprites */
+    {
+        static uint8_t clear[16 * 16 * 4];
+        /* 4x2 frame: row 0 = red, green, blue, clear; row 1 = white x4.
+         * Hotspot (1, 1). */
+        static const uint8_t art[4 * 2 * 4] = {
+            255,0,0,255,  0,255,0,255,  0,0,255,255,  0,0,0,0,
+            255,255,255,255, 255,255,255,255, 255,255,255,255, 255,255,255,255 };
+        pfs_image *sheet = pfs_image_create(4, 2, art, 0);
+        static pfs_frame fr[1];
+        fr[0] = (pfs_frame){ sheet, 0, 0, 4, 2, 1, 1 };
+        pfs_layer *sl = pfs_layer_sprites(-3, 0);
+        pfs_sprite *st = pfs_sprite_new(sl, fr, 1);
+        pfs_image *img = pfs_image_create(16, 16, clear, 0);
+
+        pfs_image_paint_sprite(img, st, 8, 8);
+        CHECK(pfs_image_pixel(img, 7, 7) == 0xFF0000FF && pfs_image_pixel(img, 8, 7) == 0x00FF00FF &&
+              pfs_image_pixel(img, 9, 7) == 0x0000FFFF && pfs_image_pixel(img, 10, 7) == 0 &&
+              pfs_image_pixel(img, 7, 8) == 0xFFFFFFFF && pfs_image_pixel(img, 6, 7) == 0 &&
+              pfs_image_pixel(img, 7, 9) == 0, "sprite stamp puts its hotspot at x, y");
+
+        pfs_image_free(img); img = pfs_image_create(16, 16, clear, 0);
+        st->flip_x = 1;
+        pfs_image_paint_sprite(img, st, 8, 8);
+        CHECK(pfs_image_pixel(img, 5, 7) == 0 && pfs_image_pixel(img, 6, 7) == 0x0000FFFF &&
+              pfs_image_pixel(img, 8, 7) == 0xFF0000FF, "flipped stamp mirrors like the renderer");
+        st->flip_x = 0;
+
+        pfs_image_free(img); img = pfs_image_create(16, 16, clear, 0);
+        st->scale = 2;
+        pfs_image_paint_sprite(img, st, 8, 8);
+        CHECK(pfs_image_pixel(img, 6, 6) == 0xFF0000FF && pfs_image_pixel(img, 7, 7) == 0xFF0000FF &&
+              pfs_image_pixel(img, 8, 6) == 0x00FF00FF && pfs_image_pixel(img, 6, 8) == 0xFFFFFFFF &&
+              pfs_image_pixel(img, 6, 10) == 0, "scaled stamp is nearest-neighbour");
+        st->scale = 1;
+
+        pfs_image_free(img); img = pfs_image_create(16, 16, clear, 0);
+        st->tint = 0x808080; st->alpha = 0.5f; st->visible = 0;
+        pfs_image_paint_sprite(img, st, 8, 8);
+        CHECK(pfs_image_pixel(img, 7, 7) == 0x80000080, "tint and alpha apply, hidden sprites stamp (%08X)",
+              pfs_image_pixel(img, 7, 7));
+        st->tint = 0xffffff; st->alpha = 1; st->visible = 1;
+
+        pfs_image *tile = pfs_image_create(16, 16, clear, PFS_IMAGE_REPEAT);
+        pfs_layer *bg = pfs_layer_background(-5, tile, PFS_REPEAT_X | PFS_REPEAT_Y);
+        bg->offset_x = 100;
+        st->x = 100; st->y = 0;                     /* image pixel (0, 0) */
+        pfs_layer_paint_sprite(bg, st);
+        CHECK(pfs_image_pixel(tile, 15, 15) == 0xFF0000FF && pfs_image_pixel(tile, 0, 15) == 0x00FF00FF &&
+              pfs_image_pixel(tile, 15, 0) == 0xFFFFFFFF, "layer stamp lands at the sprite's x/y and wraps");
+
+        pfs_image_paint_sprite(sheet, st, 2, 1);    /* source == destination */
+        CHECK(pfs_image_pixel(sheet, 1, 0) == 0xFF0000FF && pfs_image_pixel(sheet, 2, 0) == 0x00FF00FF,
+              "stamping a sprite onto its own sheet reads the original pixels");
+
+        pfs_layer_free(bg);
+        pfs_layer_free(sl);
+        pfs_image_free(tile);
+        pfs_image_free(img);
+        pfs_image_free(sheet);
+    }
+
     /* ---- brightness */
     CHECK(pfs_scene_brightness() == 1.0f && pfs_ui_brightness() == 1.0f, "brightness defaults to 1");
     pfs_set_brightness(0.25f);

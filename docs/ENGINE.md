@@ -252,6 +252,72 @@ pfs_image *img = pfs_image_create(w, h, rgba_bytes, flags);
 Flags: `PFS_IMAGE_REPEAT` (needed for tiling background layers),
 `PFS_IMAGE_SMOOTH` (bilinear filtering; the default is crisp).
 
+#### Painting onto images
+
+Paint a filled circle (or a sprite, below) into an image. The change is permanent for the life
+of the image (until `pfs_image_free`, or until its pack is freed) and
+shows everywhere that image is used:
+
+```c
+/* image pixels: centre x, y and radius; colour 0xRRGGBBAA */
+pfs_image_paint_circle(img, 40, 25, 6, 0xff000080);    /* half-opaque red */
+
+/* or at a world x/y on a background/effect layer, e.g. under the hero */
+pfs_layer_paint_circle(layer, hero->x, hero->y, 10, 0x1a1c2c60);
+
+uint32_t c = pfs_image_pixel(img, 40, 25);              /* read back, 0xRRGGBBAA */
+```
+
+* The colour is **32-bit, `0xRRGGBBAA`** (alpha in the low byte, unlike
+  the engine's usual `0xRRGGBB`). `AA = 0xff` covers what's there; lower
+  alpha blends over it (standard "over" blending, so painting onto a
+  transparent area keeps the colour and takes the alpha). `AA = 0` does
+  nothing.
+* A pixel is painted when its centre is within `radius` of `(x, y)`, so
+  edges are hard, pixel-art style. `(0, 0)` is the image's top-left corner.
+* Images made with `PFS_IMAGE_REPEAT` wrap: a circle over an edge
+  continues on the opposite edge, so tiles stay seamless. Without it,
+  the parts outside the image are dropped.
+* `pfs_layer_paint_circle` takes the same world coordinates as sprites
+  on that plane and paints where that point is drawn **right now**
+  (offset, parallax and the current camera are taken into account).
+  `pfs_layer_image_point` does just the conversion.
+* **Tiled layers repeat the paint.** A repeating layer shows one small
+  image many times, so a mark painted on it appears on every copy. For
+  marks that belong to one place in the world (scorch marks, footprints,
+  splats), put a transparent, world-sized image on its own background
+  layer at the same z, created just after the ground (equal z draws in
+  creation order), and paint that. The walk demo does this:
+
+  ```c
+  uint8_t *clear = calloc((size_t)WORLD_W * WORLD_H, 4);
+  decals = pfs_layer_background(0, pfs_image_create(WORLD_W, WORLD_H, clear, 0), 0);
+  free(clear);
+  ```
+* **Stamping sprites.** `pfs_image_paint_sprite(img, sprite, x, y)` paints
+  a sprite into an image with its frame's hotspot at image pixel `x, y`;
+  `pfs_layer_paint_sprite(layer, sprite)` paints it where the sprite's
+  own `x, y` falls on that layer (the sprite can live on any layer). It
+  uses the sprite's current frame, `flip_x/flip_y`, `scale` (nearest
+  pixel, as drawn), `tint` and `alpha`, with the same blending, wrapping
+  and persistence as circles. Not included: the sprite layer's tint/alpha
+  and the lighting (a lit target layer is lit anyway). `visible` is
+  ignored, so a hidden sprite can serve as a stamp. To stamp fainter
+  than the sprite is drawn, change its `alpha` (or `tint`) around the call:
+
+  ```c
+  float a = hero->alpha;
+  hero->alpha = 0.45f;
+  pfs_layer_paint_sprite(decals, hero);   /* a ghost of the hero, left behind */
+  hero->alpha = a;
+  ```
+* **Cost:** the first paint on an image (or the first stamp *from* a
+  sprite sheet) reads it back from the GPU once and keeps a CPU copy
+  (`w × h × 4` bytes) with the image. Every paint
+  after that blends on the CPU and uploads only the rectangle it changed,
+  so dozens of small circles per frame are cheap. Painting is fine in
+  `init` or `update`.
+
 `pfs_canvas` is a CPU-side RGBA buffer for making images in code
 (procedural textures, quick prototypes). It can plot pixels, fill rectangles and draw
 **pixel art from strings**:
@@ -776,7 +842,7 @@ Timing: the flag is worked out from what the mixer produced since the last
 frame. Audio is mixed a little ahead of being heard (one device buffer,
 about 20 ms, plus the system's own latency), so the flag can arrive a
 frame or two before the sound reaches the speakers. In the walk demo,
-**Space** plays `boom`, and its flag (trigger 0.7) shakes the screen.
+**Space** plays `boom`, and its flag (trigger 0.7) shakes the screen. It also paints a scorch mark under the hero into a world-sized decal layer, and **T** stamps a faded copy of the hero there (see "Painting onto images", §4).
 
 ### How it's mixed
 

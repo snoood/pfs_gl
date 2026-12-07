@@ -138,6 +138,30 @@ void       pfs_image_free(pfs_image *img);
 int        pfs_image_width(const pfs_image *img);
 int        pfs_image_height(const pfs_image *img);
 
+/* Painting: blend a filled circle into an image. The change is permanent
+ * for the life of the image (until pfs_image_free, or its pack is freed)
+ * and shows everywhere the image is used. x, y is the centre in image
+ * pixels (0,0 = top-left corner of the image); a pixel is painted when its
+ * centre is within radius. rgba is 0xRRGGBBAA: AA = 0xFF covers, lower
+ * alpha blends over what is there. Images loaded with PFS_IMAGE_REPEAT
+ * wrap, so a circle over an edge continues on the opposite edge.
+ * The first paint on an image reads it back from the GPU once (it then
+ * keeps a CPU copy of w*h*4 bytes); each paint uploads only the pixels
+ * it changed. */
+void       pfs_image_paint_circle(pfs_image *img, float x, float y, float radius,
+                                  uint32_t rgba);
+/* Stamp a sprite into an image: its current frame, flip, scale, tint and
+ * alpha, drawn exactly as the renderer would, with the frame's hotspot at
+ * image pixel x, y. Same blending, wrapping and persistence as
+ * pfs_image_paint_circle. Layer tint/alpha and lighting are not included
+ * (a lit target layer is lit anyway). `visible` is ignored, so a hidden
+ * sprite works as a stamp. The source image is read back once too. */
+struct pfs_sprite;
+void       pfs_image_paint_sprite(pfs_image *img, const struct pfs_sprite *s,
+                                  float x, float y);
+/* Read one pixel as 0xRRGGBBAA (0 outside a non-repeating image). */
+uint32_t   pfs_image_pixel(pfs_image *img, int x, int y);
+
 /* Canvas: a CPU-side RGBA buffer for building images in code (procedural
  * art, pixel art from strings) before uploading with pfs_canvas_to_image.
  * File / asset-pack loading will sit alongside this later. */
@@ -247,6 +271,22 @@ pfs_layer *pfs_layer_effect(int z, pfs_image *img, int flags);
 pfs_layer *pfs_layer_sprites(int z, int flags);
 pfs_layer *pfs_layer_ui(int z);
 void       pfs_layer_free(pfs_layer *layer);
+/* Background / effect layers: paint a circle into the layer's image at a
+ * world x/y on the layer's plane, i.e. where that point is drawn right now
+ * (the same coordinates as sprites on the layer; parallax and offset are
+ * accounted for using the current camera). Same rules as
+ * pfs_image_paint_circle; it changes the image itself, so every layer
+ * using that image shows the paint. */
+void       pfs_layer_paint_circle(pfs_layer *layer, float x, float y, float radius,
+                                  uint32_t rgba);
+/* World x/y on the layer's plane -> pixel coordinates in its image.
+ * Returns 0 if the layer has no image or is a sprite / UI layer. */
+int        pfs_layer_image_point(const pfs_layer *layer, float x, float y,
+                                 float *ix, float *iy);
+/* Stamp a sprite into a background / effect layer's image where the
+ * sprite's own x/y falls on that layer's plane (see
+ * pfs_image_paint_sprite). The sprite can be on any layer, or none. */
+void       pfs_layer_paint_sprite(pfs_layer *layer, const pfs_sprite *s);
 
 /* Create a sprite on a sprite/UI layer. Size/hotspot default to frame 0. */
 pfs_sprite *pfs_sprite_new(pfs_layer *layer, const pfs_frame *frames, int count);
