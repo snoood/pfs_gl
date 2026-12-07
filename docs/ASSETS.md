@@ -16,6 +16,7 @@ assets/game.manifest  ───────┴─>  pfs_pack  ─>  bin/game.pfs
 
 ```bash
 ./bin/pfs_pack assets/game.manifest bin/game.pfs   # build
+./bin/pfs_pack assets/game.manifest game_pack.c    # build as C source
 ./bin/pfs_pack --list bin/game.pfs                 # inspect
 ```
 
@@ -25,7 +26,9 @@ frame count, audio rate, channels and length).
 The packer checks every input and stops with `file:line: message` on the
 first problem. It catches unreadable files, images that don't decode,
 frames outside their image, audio that isn't valid OGG Vorbis or PCM
-WAV, duplicate names, and unknown directives.
+WAV, duplicate names, and unknown directives. A manifest with no
+entries isn't an error: it makes an empty pack (with a note), so a new
+game builds before it has any assets.
 
 ### With CMake
 
@@ -38,6 +41,56 @@ add_dependencies(my_game <target>)
 ```
 
 The walk demo uses it to produce `bin/walk.pfs` on every build.
+
+### Compiling the pack into the game
+
+To ship a single executable with no `.pfs` file, give the packer an
+output name ending in `.c`. It builds exactly the same pack, then writes
+it as C source: `game_pack.c` holds the bytes as an array and
+`game_pack.h` declares them:
+
+```c
+extern const unsigned char game_pack[];
+extern const size_t game_pack_size;
+```
+
+The array is named after the file; `--symbol <name>` picks another name.
+The game loads it with `pfs_pack_load_memory` instead of `pfs_pack_load`
+and everything else is the same:
+
+```c
+#include "game_pack.h"
+pfs_pack *pack = pfs_pack_load_memory(game_pack, game_pack_size);
+```
+
+In CMake:
+
+```cmake
+pfs_add_embedded_pack(<target> <manifest> <output.c> <asset files...>)
+target_link_libraries(my_game PRIVATE <target>)
+```
+
+This makes a static library from the generated file, adds its folder to
+the include path and rebuilds it whenever an asset changes. Put the
+output in the build tree (e.g. `${CMAKE_BINARY_DIR}/embedded/game_pack.c`):
+it's generated, so don't commit it. `test_engine_embedded` uses this to
+run the pack checks on a compiled-in copy of the walk pack.
+
+Notes:
+
+* **Size and build time.** The executable grows by the size of the pack.
+  The `.c` file is about 3.6 times the pack size. GCC compiles a 20 MB
+  pack in about 3 seconds. MSVC is slower, but it only recompiles when
+  the assets change.
+* **Memory.** The pack lives in the executable's read-only data, so
+  nothing is copied at load. Music streams from it as usual.
+* **Antivirus.** The bytes are the same as in the `.pfs` file: PNG, OGG
+  and WAV data, which stay compressed. Embedded assets are common in
+  games and aren't a problem in themselves. False alarms are mostly about
+  unsigned executables from unknown publishers; the fix for that is code
+  signing, not changing the data. Don't put executables or scripts in a
+  pack with `data`, because that is the kind of content scanners look
+  for.
 
 ---
 

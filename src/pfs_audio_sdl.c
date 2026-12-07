@@ -381,6 +381,53 @@ void pfs_music_stop(void)
     unlock();
 }
 
+/* Jump the current track to a sample frame (at its own rate). Whatever is
+ * buffered for the old position is dropped, so the next mix block plays
+ * from the new one. Looping tracks wrap; others end when sent past the end. */
+static void seek_locked(uint64_t frame)
+{
+    pfs_music *m = A.cur;
+    if (!m || !A.stream) return;
+    if (frame >= m->length) {
+        if (A.loop && m->length) frame %= m->length;
+        else frame = m->length;
+    }
+    SDL_AudioStreamClear(A.stream);
+    A.ended = 0;
+    if (frame >= m->length) {                       /* past the end: finish */
+        A.ended = 1;
+        A.pcm_pos = m->pcm_len;
+    } else if (m->kind == MUS_OGG) {
+        if (!stb_vorbis_seek(A.vorb, (unsigned)frame)) {
+            fprintf(stderr, "pfs: music seek to frame %llu failed\n", (unsigned long long)frame);
+            stb_vorbis_seek_start(A.vorb);
+            frame = 0;
+        }
+    } else {
+        A.pcm_pos = (size_t)frame * (size_t)m->frame_bytes;
+    }
+    /* position counts device frames: put it where the new audio starts */
+    A.out_frames = (uint64_t)((double)frame * dev_rate() / m->rate + 0.5);
+}
+
+void pfs_music_seek(double seconds)
+{
+    lock();
+    if (A.cur) {
+        if (seconds < 0) seconds = 0;
+        double f = seconds * A.cur->rate + 0.5;
+        seek_locked(f >= 1.8e19 ? UINT64_MAX : (uint64_t)f);
+    }
+    unlock();
+}
+
+void pfs_music_seek_samples(uint64_t sample)
+{
+    lock();
+    seek_locked(sample);
+    unlock();
+}
+
 int pfs_music_playing(void) { return A.cur != NULL; }
 pfs_music *pfs_music_current(void) { return A.cur; }
 

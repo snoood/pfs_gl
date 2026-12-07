@@ -17,6 +17,20 @@ and macOS. Tests: `ctest --test-dir build`. Every push is built and
 tested on all three by GitHub Actions; ready-to-run builds can be
 downloaded from each run's *Artifacts*.
 
+The game lives in `game/pfs` and builds on its own (it pulls the engine
+in from the root), as a Debug or Release build:
+
+```bash
+cmake -S game/pfs -B game/pfs/build/debug -DCMAKE_BUILD_TYPE=Debug
+cmake --build game/pfs/build/debug -j
+./game/pfs/bin/debug/pfs
+```
+
+Use `release` / `-DCMAKE_BUILD_TYPE=Release` for the optimised build. On
+Windows (Visual Studio), configure once with `-A x64 -DSDL2_DIR=...` and
+build with `--config Debug` or `--config Release`. See the top of
+`game/pfs/CMakeLists.txt` for what each build type does.
+
 * [docs/ENGINE.md](docs/ENGINE.md) – how the engine works and how to use it
 * [docs/ASSETS.md](docs/ASSETS.md) – manifests, the `pfs_pack` asset packer, pack format
 * [DEVELOPMENT_NOTES.md](DEVELOPMENT_NOTES.md) – brief, design decisions,

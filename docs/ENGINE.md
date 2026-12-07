@@ -138,6 +138,7 @@ src/pfs_math.h           4x4 matrix helpers
 src/pfs_internal.h       engine-private shared state (`G`)
 demos/walk/main.c        the first demo
 demos/walk/assets/       its PNGs, OGG music, manifest + generator scripts
+game/pfs/                the game: main.c/.h, pfs.manifest, assets/, own CMakeLists.txt
 tools/pfs_pack/          the asset packer (see ASSETS.md)
 tools/gen_debug_font.py  regenerates pfs_debug_font.h from a TTF
 tests/test_engine.c      automated tests (ctest)
@@ -851,6 +852,12 @@ automatically. To change a sprite's animation, point `sprite->frames` at
 another frame set (the demo swaps walk cycles this way when the player
 turns).
 
+To ship without a pack file, compile the pack into the game instead
+(`pfs_pack <manifest> game_pack.c`, or `pfs_add_embedded_pack` in CMake)
+and load it with `pfs_pack_load_memory(game_pack, game_pack_size)`.
+Everything else is the same. See ASSETS.md, "Compiling the pack into the
+game".
+
 ---
 
 ## 11. Music
@@ -866,6 +873,7 @@ pfs_music_set_volume(0.7f);        /* 0..1 */
 pfs_music_playing();               /* 1 while a track plays (0 after a one-shot ends) */
 pfs_music_position();              /* seconds into the track (wraps when looping) */
 pfs_music_position_samples();      /* sample frames, at the track's own rate */
+pfs_music_seek(32.0);              /* jump there and play on (or _seek_samples) */
 pfs_music_sample_rate(NULL);       /* e.g. 44100 (NULL = current track) */
 pfs_music_length(NULL);            /* track length in seconds */
 pfs_music_level();                 /* 0..1 peak of the track's own waveform */
@@ -886,6 +894,14 @@ public calls lock the device briefly while they change player state.
 follows what you hear (within one device buffer, about 20 ms) rather than
 how far the decoder has read ahead. `pfs_music_position_samples()` is the
 same position in the track's own sample frames.
+
+**Seeking** (`pfs_music_seek`, `pfs_music_seek_samples`) moves the
+decoder and clears the conversion stream, so nothing queued for the old
+point is played. The new point is heard from the next mix block, the
+same delay as starting a track, and the position reports it at once.
+An OGG seek takes well under a millisecond: stb_vorbis searches the
+file in memory and decodes from the nearest page. A WAV seek just moves
+a read offset. Looping tracks wrap a seek past the end; others end.
 
 **Level** is the peak amplitude of the track's waveform over the most
 recent mix block, measured *before* volume is applied. It describes the

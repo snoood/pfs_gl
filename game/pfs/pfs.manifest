@@ -1,0 +1,23 @@
+# pfs.manifest - the game's assets, packed and compiled into the game on
+# every build (build/embedded/game_pack.c).
+# Paths are relative to this file. See docs/ASSETS.md for the full syntax.
+
+# ---------------------------------------------------------------- images
+# image  <name>  <file>  [repeat] [smooth]
+
+
+# ---------------------------------------------------------------- frames
+# frame  <set>  <image>  <x> <y> <w> <h>  <hot_x> <hot_y>
+# grid   <set>  <image>  <cw> <ch>  <hot_x> <hot_y>  <col,row>...
+
+
+# ----------------------------------------------------------------- music
+# music  <name>  <file>
+
+
+# ---------------------------------------------------------------- sounds
+# sound  <name>  <file>          (also numbered 0, 1, 2... in this order)
+
+
+# ------------------------------------------------------------------ data
+# data   <name>  <file>

@@ -2356,6 +2356,59 @@ double pfs_music_length(const pfs_music *m);
 double left = pfs_music_length(NULL) - pfs_music_position();
 ```
 
+### pfs_music_seek
+
+Jumps the current track to a point, given in seconds. The track keeps
+playing from there. The jump is practically instant:
+* A WAV track is already in memory.
+* An OGG track seeks inside the file in well under a millisecond.
+
+Anything already queued for the old point is thrown away, so the new
+point is heard from the next mix block. That's within about 20 ms, the
+same delay as starting a track. `pfs_music_position` reports the new
+point at once.
+
+**Syntax**
+```c
+void pfs_music_seek(double seconds);
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| `seconds` | Where to go. Negative means the start. Past the end, a looping track wraps round (a 10 s loop sent to 12 s plays from 2 s) and a non-looping one ends. |
+
+With no track playing, the call is ignored.
+
+**Example**
+```c
+pfs_music_play(theme, 1);
+pfs_music_seek(32.0);              /* start at the chorus */
+```
+
+### pfs_music_seek_samples
+
+The same as `pfs_music_seek`, but the point is a sample frame at the
+track's own rate. Use it for sample-exact points, such as cue points
+measured in an audio editor.
+
+**Syntax**
+```c
+void pfs_music_seek_samples(uint64_t sample);
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| `sample` | The sample frame to go to (0 = the start). Past the end, it wraps or ends as for `pfs_music_seek`. |
+
+**Example**
+```c
+pfs_music_seek_samples(1411200);   /* 32 s into a 44100 Hz track */
+```
+
 ### pfs_music_sample_rate
 
 A track's own sample rate.
@@ -2808,6 +2861,35 @@ pfs_pack *pack = pfs_pack_load("bin/game.pfs");
 if (!pack) return -1;              /* from init: stops the engine */
 ```
 
+### pfs_pack_load_memory
+
+Loads a pack that is already in memory. Usually that's a pack compiled
+into the game, so no `.pfs` file has to ship with it (see section 20,
+`pfs_pack <manifest> <out.c>`). It works exactly like `pfs_pack_load`.
+
+**Syntax**
+```c
+pfs_pack *pfs_pack_load_memory(const void *data, size_t size);
+```
+
+**Parameters**
+
+| Parameter | Description |
+|---|---|
+| `data` | The pack's bytes: the whole `.pfs` file. Nothing is copied, so they must stay valid and unchanged until `pfs_pack_free`. A compiled-in array always is. |
+| `size` | The number of bytes. |
+
+**Returns:** the pack, or `NULL` (with a message) if the bytes aren't a
+valid pack.
+
+**Example**
+```c
+#include "game_pack.h"             /* made by pfs_pack from the manifest */
+
+pfs_pack *pack = pfs_pack_load_memory(game_pack, game_pack_size);
+if (!pack) return -1;
+```
+
 ### pfs_pack_free
 
 Frees a pack and everything in it (images, frame sets, music, sounds).
@@ -3009,6 +3091,7 @@ Full details are in `docs/ASSETS.md`.
 **Syntax**
 ```bash
 pfs_pack <manifest> <output.pfs>
+pfs_pack [--symbol <name>] <manifest> <output.c>
 pfs_pack --list <pack.pfs>
 ```
 
@@ -3018,13 +3101,20 @@ pfs_pack --list <pack.pfs>
 |---|---|
 | `<manifest>` | The manifest to build from. |
 | `<output.pfs>` | The pack file to write. |
+| `<output.c>` | Write the same pack as C source instead, to compile into the game: `<output.c>` holds the bytes and `<output.h>` (written beside it) declares `const unsigned char <name>[]` and `const size_t <name>_size`. Load it with `pfs_pack_load_memory`. |
+| `--symbol <name>` | The C name for the array. Default: the output file name, e.g. `game_pack.c` → `game_pack`. |
 | `--list <pack.pfs>` | Show every entry in a pack, with its type, size and details. |
 
 **Example**
 ```bash
 ./bin/pfs_pack assets/game.manifest bin/game.pfs
+./bin/pfs_pack assets/game.manifest build/game_pack.c
 ./bin/pfs_pack --list bin/game.pfs
 ```
+
+In CMake, `pfs_add_pack` builds a `.pfs` file and
+`pfs_add_embedded_pack` builds the C version as a library to link (see
+`docs/ASSETS.md`).
 
 **Manifest rules:**
 
@@ -3120,6 +3210,8 @@ sound  chime   chime.wav
 | `pfs_music_playing` | [17](#17-music) |
 | `pfs_music_position` | [17](#17-music) |
 | `pfs_music_position_samples` | [17](#17-music) |
+| `pfs_music_seek` | [17](#17-music) |
+| `pfs_music_seek_samples` | [17](#17-music) |
 | `pfs_music_sample_rate` | [17](#17-music) |
 | `pfs_music_set_volume` | [17](#17-music) |
 | `pfs_music_stop` | [17](#17-music) |
@@ -3131,6 +3223,7 @@ sound  chime   chime.wav
 | `pfs_pack_free` | [19](#19-asset-packs) |
 | `pfs_pack_image` | [19](#19-asset-packs) |
 | `pfs_pack_load` | [19](#19-asset-packs) |
+| `pfs_pack_load_memory` | [19](#19-asset-packs) |
 | `pfs_pack_music` | [19](#19-asset-packs) |
 | `pfs_pack_sound` | [19](#19-asset-packs) |
 | `pfs_pack_sound_at` | [19](#19-asset-packs) |

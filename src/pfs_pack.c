@@ -18,8 +18,9 @@ typedef struct pack_entry {
 } pack_entry;
 
 struct pfs_pack {
-    uint8_t *buf;
+    const uint8_t *buf;
     size_t size;
+    int owned;                 /* buf was read from a file: free it */
     pack_entry *e;
     int count;
     pfs_sound **sounds;        /* sound entries in manifest order */
@@ -36,15 +37,40 @@ static pfs_pack *fail(pfs_pack *p, const char *path, const char *why)
     return NULL;
 }
 
-pfs_pack *pfs_pack_load(const char *path)
+static pfs_pack *pack_new(void)
 {
     pfs_pack *p = calloc(1, sizeof *p);
     if (!p) return NULL;
     p->next = s_packs;
     s_packs = p;
+    return p;
+}
 
+static pfs_pack *pack_open(pfs_pack *p, const char *path);
+
+pfs_pack *pfs_pack_load(const char *path)
+{
+    pfs_pack *p = pack_new();
+    if (!p) return NULL;
     p->buf = plat_read_file(path, &p->size);
     if (!p->buf) return fail(p, path, "cannot read file");
+    p->owned = 1;
+    return pack_open(p, path);
+}
+
+pfs_pack *pfs_pack_load_memory(const void *data, size_t size)
+{
+    pfs_pack *p = pack_new();
+    if (!p) return NULL;
+    if (!data) return fail(p, "(memory)", "no data");
+    p->buf = data;
+    p->size = size;
+    return pack_open(p, "(memory)");
+}
+
+/* Parse p->buf / p->size and build the engine objects. */
+static pfs_pack *pack_open(pfs_pack *p, const char *path)
+{
     if (p->size < PFS_PACK_HEADER || memcmp(p->buf, PFS_PACK_MAGIC, 8))
         return fail(p, path, "not a pfs pack");
     if (pfs_rd32(p->buf + 8) != PFS_PACK_VERSION)
@@ -126,7 +152,7 @@ void pfs_pack_free(pfs_pack *p)
     }
     free(p->e);
     free(p->sounds);
-    free(p->buf);
+    if (p->owned) free((void *)p->buf);
     free(p);
 }
 

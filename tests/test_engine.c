@@ -5,6 +5,9 @@
  *
  *   test_engine <pack.pfs>
  *
+ * Built with PFS_TEST_EMBEDDED (test_engine_embedded), the same checks run
+ * on the walk pack compiled into the executable (pfs_pack_load_memory).
+ *
  * Music is tested with a tiny synthetic WAV (0.25 s, 22050 Hz, mono) built
  * in memory, so the test also covers WAV loading and resampling.
  */
@@ -13,6 +16,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pfs/pfs.h"
+#ifdef PFS_TEST_EMBEDDED
+#include "walk_pack.h"
+#endif
 
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL %s:%d: ", __FILE__, __LINE__); \
@@ -56,11 +62,48 @@ static void make_wav(void)
     }
 }
 
+/* 1 s, 22050 Hz mono: first half silent, second half a +-16384 square
+ * wave (level 0.5), so a seek can be checked by what it sounds like. */
+static unsigned char halves_wav[44 + 22050 * 2];
+static pfs_music *halves;
+static pfs_pack *seek_pack;
+static double seek_cost;
+
+static void make_halves_wav(void)
+{
+    unsigned char *w = halves_wav;
+    const unsigned rate = 22050, bytes = rate * 2;
+    memcpy(w, "RIFF", 4); put32(w + 4, 36 + bytes); memcpy(w + 8, "WAVEfmt ", 8);
+    put32(w + 16, 16); w[20] = 1; w[21] = 0; w[22] = 1; w[23] = 0;
+    put32(w + 24, rate); put32(w + 28, rate * 2); w[32] = 2; w[33] = 0; w[34] = 16; w[35] = 0;
+    memcpy(w + 36, "data", 4); put32(w + 40, bytes);
+    for (unsigned i = 0; i < rate; i++) {
+        int v = i < rate / 2 ? 0 : ((i / 25) & 1 ? 16384 : -16384);
+        w[44 + i * 2] = v & 0xFF; w[45 + i * 2] = (v >> 8) & 0xFF;
+    }
+}
+
+static pfs_pack *open_test_pack(void)
+{
+#ifdef PFS_TEST_EMBEDDED
+    return pfs_pack_load_memory(walk_pack, walk_pack_size);
+#else
+    return pfs_pack_load(pack_path);
+#endif
+}
+
 static int init(void *u)
 {
     /* ---- pack */
-    pfs_pack *p = pfs_pack_load(pack_path);
+#ifdef PFS_TEST_EMBEDDED
+    pfs_pack *p = open_test_pack();
+    CHECK(p != NULL, "embedded pack loads from memory (%zu bytes)", walk_pack_size);
+    CHECK(pfs_pack_load_memory(walk_pack, 10) == NULL, "truncated memory pack fails cleanly");
+    CHECK(pfs_pack_load_memory(NULL, 0) == NULL, "NULL memory pack fails cleanly");
+#else
+    pfs_pack *p = open_test_pack();
     CHECK(p != NULL, "pack loads (%s)", pack_path);
+#endif
     if (p) {
         int n = 0;
         const pfs_frame *f = pfs_pack_frames(p, "hero_down", &n);
@@ -450,6 +493,75 @@ static void update(void *u, float dt)
                   "master 0: same sound levels as master 1 (%.5f vs %.5f)", top[0], m1_top[0]);
             pfs_set_master_volume(2.0f);
             CHECK(pfs_master_volume() == 1.0f, "master volume clamps to 0..1");
+
+            /* ---- music seek, on a WAV that is silent then loud */
+            pfs_music_seek(0.5);            /* nothing playing: ignored */
+            make_halves_wav();
+            halves = pfs_music_load_memory(halves_wav, sizeof halves_wav, 0);
+            CHECK(halves != NULL, "seek test WAV loads");
+            pfs_music_set_volume(0.0f);     /* level is measured before volume */
+            pfs_music_play(halves, 0);
+            pfs_music_seek(0.75);
+            CHECK(fabs(pfs_music_position() - 0.75) < 1e-3, "seek: position is the new point at once (%.4f)",
+                  pfs_music_position());
+            max_level = 0;
+            stage = 6;
+            t0 = t;
+        }
+    } else if (stage == 6) {                /* in the loud half */
+        if (t - t0 > 0.05 && pfs_music_level() > max_level) max_level = pfs_music_level();
+        if (t - t0 > 0.15) {
+            double pos = pfs_music_position();
+            CHECK(max_level > 0.45f, "seek forward plays the loud half (level %.3f)", max_level);
+            CHECK(pos > 0.8 && pos < 0.98, "position carries on from the seek point (%.3f)", pos);
+            pfs_music_seek(0.1);            /* back into the silent half */
+            CHECK(fabs(pfs_music_position() - 0.1) < 1e-3, "seek backwards: position %.4f", pfs_music_position());
+            max_level = 0;
+            stage = 7;
+            t0 = t;
+        }
+    } else if (stage == 7) {
+        /* skip the first block or two: those were already mixed before the seek */
+        if (t - t0 > 0.06 && pfs_music_level() > max_level) max_level = pfs_music_level();
+        if (t - t0 > 0.25) {
+            CHECK(max_level == 0.0f, "seek backwards plays the silent half (level %.3f)", max_level);
+            pfs_music_seek_samples(16537);
+            CHECK(pfs_music_position_samples() == 16537, "seek_samples: position_samples %llu",
+                  (unsigned long long)pfs_music_position_samples());
+            pfs_music_seek(5.0);            /* past the end, not looping */
+            stage = 8;
+            t0 = t;
+        }
+    } else if (stage == 8) {
+        if (t - t0 > 0.15) {
+            CHECK(!pfs_music_playing(), "seek past the end of a non-looping track ends it");
+            pfs_music_play(halves, 1);
+            pfs_music_seek(1.25);           /* 1 s track, looping: wraps to 0.25 */
+            CHECK(fabs(pfs_music_position() - 0.25) < 1e-3, "looping track: seek wraps (%.4f)", pfs_music_position());
+            pfs_music_seek(-3);
+            CHECK(pfs_music_position() < 1e-6, "negative seek goes to the start");
+            pfs_music_free(halves);
+
+            /* OGG (streamed): seek into the pack's theme */
+            seek_pack = open_test_pack();
+            pfs_music *theme = seek_pack ? pfs_pack_music(seek_pack, "theme") : NULL;
+            pfs_music_play(theme, 1);
+            double before = pfs_time();
+            pfs_music_seek(12.0);
+            seek_cost = pfs_time() - before;
+            CHECK(fabs(pfs_music_position() - 12.0) < 1e-3, "OGG seek: position %.4f", pfs_music_position());
+            CHECK(seek_cost < 0.02, "OGG seek takes %.2f ms", seek_cost * 1000);
+            max_level = 0;
+            stage = 9;
+            t0 = t;
+        }
+    } else if (stage == 9) {
+        if (pfs_music_level() > max_level) max_level = pfs_music_level();
+        if (t - t0 > 0.25) {
+            double pos = pfs_music_position();
+            CHECK(pfs_music_playing() && pos > 12.15 && pos < 12.4, "OGG plays on from the seek point (%.3f)", pos);
+            CHECK(max_level > 0.05f, "OGG is audible after the seek (level %.3f)", max_level);
+            pfs_pack_free(seek_pack);
             pfs_quit();
         }
     }

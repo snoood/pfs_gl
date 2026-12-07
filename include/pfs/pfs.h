@@ -580,6 +580,13 @@ double   pfs_music_position(void);              /* seconds               */
 uint64_t pfs_music_position_samples(void);      /* sample frames at the
                                                    track's own rate      */
 double   pfs_music_length(const pfs_music *m);  /* seconds (NULL = current) */
+
+/* Jump the current track to a new point; it keeps playing from there,
+ * from the next mix block (nothing old is left queued). Past the end, a
+ * looping track wraps round and a non-looping one ends. Negative = start.
+ * No track playing: ignored. */
+void     pfs_music_seek(double seconds);
+void     pfs_music_seek_samples(uint64_t sample);   /* at the track's own rate */
 int      pfs_music_sample_rate(const pfs_music *m); /* Hz (NULL = current) */
 
 /* Loudness of the track's own waveform (peak, 0..1) over the most recent
@@ -648,6 +655,10 @@ int    pfs_sound_channels(const pfs_sound *s);   /* 1 mono, 2 stereo     */
 typedef struct pfs_pack pfs_pack;
 
 pfs_pack        *pfs_pack_load(const char *path);
+/* Same, from a pack already in memory, usually one compiled into the
+ * game (pfs_pack <manifest> <out.c>). Nothing is copied: the bytes must
+ * stay valid and unchanged until pfs_pack_free. */
+pfs_pack        *pfs_pack_load_memory(const void *data, size_t size);
 void             pfs_pack_free(pfs_pack *p);
 pfs_image       *pfs_pack_image(pfs_pack *p, const char *name);
 const pfs_frame *pfs_pack_frames(pfs_pack *p, const char *name, int *count);
