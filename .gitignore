@@ -68,3 +68,6 @@ bin/*
 
 # Editor backups
 *~
+
+# JetBrains IDE (CLion) project settings
+.idea/
