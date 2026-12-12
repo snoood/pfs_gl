@@ -13,6 +13,14 @@
 /* Everything the game keeps between frames. */
 typedef struct game {
     pfs_pack *pack;                /* assets (owned by the engine) */
+    actor *player;
+    actor *dumb_bitch;
+    actor *big_bad;
+    actor **drones;
+    room **rooms;
+    unsigned char tape;
+    unsigned char id_card;
+    weapon_slot weapon_slots[2];
 } game;
 
 #endif

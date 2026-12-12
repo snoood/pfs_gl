@@ -1007,8 +1007,3 @@ The full mix is:
 out = clamp((music x music volume + sum(sound x its volume)) x master)
 ```
 
----
-
-## 13. Not built yet
-
-See `DEVELOPMENT_NOTES.md` → *Roadmap* for the current list.

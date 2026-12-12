@@ -33,5 +33,4 @@ build with `--config Debug` or `--config Release`. See the top of
 
 * [docs/ENGINE.md](docs/ENGINE.md) – how the engine works and how to use it
 * [docs/ASSETS.md](docs/ASSETS.md) – manifests, the `pfs_pack` asset packer, pack format
-* [DEVELOPMENT_NOTES.md](DEVELOPMENT_NOTES.md) – brief, design decisions,
-  status, dependencies, roadmap and open questions
+
