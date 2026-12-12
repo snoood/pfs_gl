@@ -67,7 +67,8 @@ add_subdirectory(${PFS_ENGINE_DIR} pfs_engine)
 # bin/debug or bin/release, on every generator.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/bin/$<LOWER_CASE:$<CONFIG>>)
 
-add_executable(game main.c main.h)
+add_executable(game main.c main.h
+        event.h)
 set_target_properties(game PROPERTIES OUTPUT_NAME pfs)
 target_link_libraries(game PRIVATE pfs)
 

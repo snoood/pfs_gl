@@ -21,7 +21,7 @@ typedef struct {
     int y;
     int entry_point_x_offset; // offset from x value for player entering room
     int entry_point_y_offset;
-    char enter_right; // 0 normally - 1 when entering from the right (need to change player direction)
+    char enter_right; // bool FALSE normally - TRUE when entering from the right (need to change player direction)
     unsigned char entry_point_no; // entry point no. (ref'd by dest_room_entry to indicate where to enter room)
     unsigned char state; // DOORSTATE_something
     unsigned char frame; // sprite/image frame currently showing
@@ -37,7 +37,7 @@ typedef struct {
     unsigned char entry_point_no;
     unsigned char state;
     unsigned char frame;
-    lift_dest **dests; // list of attached rooms and room entry points
+    lift_dest *dests; // list of attached rooms and room entry points
 } lift;
 
 typedef struct {
@@ -46,7 +46,7 @@ typedef struct {
 } area_point;
 
 typedef struct {
-    area_point **area_points; // area mapping the hotspot that can trigger an event
+    area_point *area_points; // area mapping the hotspot that can trigger an event
     unsigned char *ptr_flag; // pointer to an event flag
 } event_trigger;
 
@@ -66,16 +66,17 @@ typedef struct {
 } light_info;
 
 typedef struct {
-    door **left_doors;
-    door **right_doors;
-    door **top_doors;
-    door **bottom_doors;
-    lift **lifts;
-    area_point **area_points;
-    event_trigger **event_triggers;
-    layer_info **backgrounds;
-    layer_info **effects;
-    light_info **lights;
+    door *left_doors;
+    door *right_doors;
+    door *top_doors;
+    door *bottom_doors;
+    lift *lifts;
+    area_point *area_points;
+    event_trigger *event_triggers;
+    layer_info *backgrounds;
+    layer_info *effects;
+    light_info *lights;
+    unsigned char *ptr_flag; // pointer to an event flag - fires when entering room
 } room;
 
 #endif //PFS_MAP_H
