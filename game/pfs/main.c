@@ -5,6 +5,15 @@
 #include "main.h"
 #include "game_pack.h"     /* the assets, compiled in (see CMakeLists.txt) */
 
+static uint64_t rnjesus_state = 0xba1dfaceddebac1eu;
+
+static float rnjesus() {
+    unsigned char count = (unsigned char)((rnjesus_state >> 59) & 0x1f);
+    rnjesus_state ^= rnjesus_state >> (5 + count);
+    rnjesus_state *= 12605985483714917081u;
+    return (float)((rnjesus_state ^ (rnjesus_state >> 43)) & 0xffffffff) / (float)0xffffffffu;
+}
+
 /* Called once when the window and GL exist: load assets, build the scene.
  * Return non-zero to abort. */
 static int game_init(void *user)
