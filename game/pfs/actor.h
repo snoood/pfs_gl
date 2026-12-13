@@ -10,6 +10,12 @@
 #define ACTOR_LOOK_LEFT 2
 #define ACTOR_LOOK_UP 3
 
+#define SPEED_PLAYER_WALK 2.0
+#define SPEED_PLAYER_RUN 6.0
+#define SPEED_DRONE 1.5
+#define SPEED_DUMB_BTICH 1.0
+#define SPEED_BIG_BAD 6.0
+
 #define WEAPON_RIFLE 1
 #define WEAPON_PLASMA 2
 
@@ -19,6 +25,8 @@
 #define DAMAGE_PLASMA 3.0
 #define DAMAGE_DRONE 1.0
 #define DAMAGE_BIG_BAD 3.0
+#define FIRE_RATE_RIFLE 0.3
+#define FIRE_RATE_PLASMA 0.05
 
 #define OXYGEN_DAMAGE 1.0
 #define RADIATION_DAMAGE_PLAYER 0.25
@@ -31,6 +39,13 @@
 #define HEALTH_DUMB_BITCH 25.0
 #define HEALTH_BIG_BAD 100.0
 
+#define ACTOR_STATUS_STANDING 0
+#define ACTOR_STATUS_WALKING 1
+#define ACTOR_STATUS_RUNNING 2
+#define ACTOR_STATUS_ATTACKING 3
+#define ACTOR_STATUS_DYING 4
+#define ACTOR_STATUS_DEAD 5
+
 typedef struct {
     int x;
     int y;
@@ -39,6 +54,9 @@ typedef struct {
     float hp; // health
     float walk_speed; // walk speed coef
     float run_speed; // run speed coef (equal to walk_speed in most cases)
+    unsigned char status; // ACTOR_STATUS_something
+    unsigned int counter; // cyclic value used to keep track of frames since status changed - inc'd per frame
+    pfs_sprite *sprite; // init'd only when actor onscreen otherwise free and zero
 } actor; // includes, bad_budes, dumb_bitch and big_bad
 
 typedef struct {

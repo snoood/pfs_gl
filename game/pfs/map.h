@@ -10,6 +10,9 @@
 #define DOORSTATE_OPEN 2
 #define DOORSTATE_CLOSING 3
 
+#define SPEED_VERTICAL_X_COEF (-0.894) // multiplier applied to speed in x direction during downward motion
+#define SPEED_VERTICAL_Y_COEF 0.447 // multiplier applied to speed in y direction during downward motion
+
 typedef struct {
     unsigned char floor_no;
     unsigned int dest_room_idx;
@@ -21,12 +24,14 @@ typedef struct {
     int y;
     int entry_point_x_offset; // offset from x value for player entering room
     int entry_point_y_offset;
-    char enter_right; // bool FALSE normally - TRUE when entering from the right (need to change player direction)
+    unsigned char one_dimensional_room; // bool - if TRUE, cannot move up or down
+    unsigned char enter_right; // bool FALSE normally - TRUE when entering from the right (need to change player direction)
     unsigned char entry_point_no; // entry point no. (ref'd by dest_room_entry to indicate where to enter room)
     unsigned char state; // DOORSTATE_something
     unsigned char frame; // sprite/image frame currently showing
     unsigned int dest_room_idx; // index of attached room
     unsigned char dest_room_entry; // room entry no.
+    pfs_sprite *sprite; // init'd only when room loaded otherwise free and zero
 } door;
 
 typedef struct {
