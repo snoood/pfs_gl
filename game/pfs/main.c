@@ -11,6 +11,7 @@ static float rnjesus() {
     unsigned char count = (unsigned char)((rnjesus_state >> 59) & 0x1f);
     rnjesus_state ^= rnjesus_state >> (5 + count);
     rnjesus_state *= 12605985483714917081u;
+    rnjesus_state += 1442695040888963407u;
     return (float)((rnjesus_state ^ (rnjesus_state >> 43)) & 0xffffffff) / (float)0xffffffffu;
 }
 
