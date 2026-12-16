@@ -69,5 +69,9 @@ bin/*
 # Editor backups
 *~
 
+# Temp folders
+game/pfs/_crap/*
+**/__pycache__/*
+
 # JetBrains IDE (CLion) project settings
 .idea/
